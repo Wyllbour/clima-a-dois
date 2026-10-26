@@ -167,7 +167,7 @@ assert.equal(r.state, 'active');
 r = await post('e', event('play-exit'));
 assert.equal(r.state, 'cancelled');
 assert.equal(db.prepare("SELECT COUNT(*) AS n FROM cd_xp WHERE reason='multiplayer'").get().n, 0);
-for (const game of ['truth', 'dice', 'cards']) {
+for (const game of ['dice', 'cards']) {
     const created = await post('a', { action: 'play-create', game, mode: 'couples', target: 'c', intensity: 'Romântico' });
     r = await post('a', { action: 'play-heartbeat', id: created.id });
     for (const p of ['a', 'b', 'c', 'd'])

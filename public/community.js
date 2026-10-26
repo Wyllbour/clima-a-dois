@@ -342,7 +342,7 @@ const oldClear = clearSocial;
 clearSocial = function () { communityEpoch++; oldClear(); playRoom = null; playState = null; storyState = []; privateChatId = null; for (const d of [playDialog, storyDialog, storyViewer, suggestDialog, moderationDialog, privateDialog])
     d.close(); document.getElementById('privateChats').textContent = ''; document.getElementById('playRooms').textContent = ''; document.getElementById('playGames').textContent = ''; };
 setInterval(async () => { if (!account || document.hidden)
-    return; if (playDialog.open && playRoom && !playBusy) {
+    return; if (playDialog.open && playRoom && !playRoom.content?.truthVersion && !playBusy) {
     playBusy = true;
     try {
         const s = await community('play-heartbeat', { id: playRoom.id });

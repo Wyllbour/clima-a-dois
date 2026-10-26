@@ -68,3 +68,5 @@ export const cdPrivateChats=sqliteTable("cd_private_chats",{id:text("id").primar
 export const cdPrivateMessages=sqliteTable("cd_private_messages",{id:text("id").notNull(),chatId:text("chat_id").notNull(),author:text("author").notNull(),body:text("body").notNull(),createdAt:integer("created_at").notNull()},t=>[primaryKey({columns:[t.chatId,t.id]}),index('cd_private_messages_time').on(t.chatId,t.createdAt)]);
 
 export const partnerSignups=sqliteTable('cd_partner_signups',{userId:text('user_id').primaryKey(),emailHash:text('email_hash').notNull(),inviteHash:text('invite_hash').notNull(),coupleId:text('couple_id').notNull(),createdAt:integer('created_at').notNull()},t=>[index('cd_partner_signups_invite').on(t.inviteHash)]);
+
+export const cdTruthRounds=sqliteTable("cd_truth_rounds",{sessionId:text("session_id").notNull(),round:integer("round").notNull(),payload:text("payload").notNull(),updatedAt:integer("updated_at").notNull()},t=>[primaryKey({columns:[t.sessionId,t.round]})]);

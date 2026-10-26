@@ -85,6 +85,13 @@
       "when": 1793033685368,
       "tag": "0011_friend_favorites",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "6",
+      "when": 1793038231358,
+      "tag": "0012_truth_rounds",
+      "breakpoints": true
     }
   ]
 }
