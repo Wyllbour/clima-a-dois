@@ -17,16 +17,17 @@ for(const p of Object.values(people))db.prepare('INSERT INTO cd_profiles(user_id
 const RealDate=Date;let clock='2026-11-01T16:00:00Z';globalThis.Date=class extends RealDate{constructor(...args){super(...(args.length?args:[clock]));}static now(){return new RealDate(clock).getTime();}};
 for(const who of Object.keys(people))await json('account','GET',undefined,who);
 const social=async(who='a',body)=>json('social',body?'POST':'GET',body,who);
-const game=async(who='a',body)=>json('game',body?'POST':'GET',body,who);
+const game=async(who='a',body)=>{if(body?.action==='create'){const id='fixture:'+crypto.randomUUID(),config=db.prepare('SELECT individual,couple FROM cd_game_config WHERE kind=?').get(body.kind||'partner');db.prepare('INSERT INTO cd_experiences VALUES(?,NULL,?,?,?,?)').run(id,body.title,body.description,body.category,body.intensity||'Leve');db.prepare('INSERT INTO cd_catalog_updates VALUES(?,?,?,?,?)').run(id,0,body.kind||'partner',config.individual,config.couple);body={...body,catalogId:id};}return json('game',body?'POST':'GET',body,who);};
 const profileBody=(name,username,visibility='public')=>({action:'profile',name,username,bio:'Bio',photo:'',visibility,showCouple:true});
 for(const who of ['a','b','c','d']){await social(who,profileBody('Pessoa '+who,'usuario_'+who));await game(who,{action:'preferences',adult:true,notifications:true});}
 // API routes with query strings use the same service routing discriminator.
 async function query(route,query,who='a'){const req=new Request('https://example.test/api/'+route+'?'+query,{headers:{Cookie:'__Host-clima-access='+who}});const r=await handleApp(req,env,route);assert.equal(r.status,200,JSON.stringify(await r.clone().json()));return r.json();}
-assert.equal((await query('social','action=search&q=%40usuario_b')).items[0].username,'usuario_b');
+assert.equal((await query('social','action=search&q=%40usuario_b')).items[0].id,'user-b');
 assert.equal((await query('social','action=search&q=Pessoa')).items.length,4);
 assert.equal((await call('social','POST',profileBody('Duplicate','usuario_a'),'b')).status,409);
 assert.equal((await call('social','POST',{...profileBody('A','usuario_a'),photo:'data:image/svg+xml;base64,PHN2Zz4='})).status,400);
 await social('a',{...profileBody('A','usuario_a'),photo:'data:image/jpeg;base64,/9j/2Q=='});assert.match((await social()).me.photo,/jpeg/);
+await json('account','POST',{action:'create'});const invite=await json('account','POST',{action:'invite'});await json('account','POST',{action:'join',code:invite.code},'b');
 const code=(await social()).me.code;assert.equal((await json('auth','POST',{action:'referral-info',code},null)).name,'A');assert.equal((await call('auth','POST',{action:'referral-info',code:'bad'},null)).status,400);
 assert.equal((await call('auth','POST',{action:'signup',email:'new@example.test',password:'abc123'},null)).status,400);
 const originalFetch=globalThis.fetch;
@@ -40,7 +41,7 @@ await social('a',{action:'request',target:'user-c'});assert.equal((await social(
 await social('a',{action:'post',text:'Publicação de teste'});const post=(await query('social','action=feed','c')).items[0];assert.equal(post.author.photo,(await social()).me.photo);
 await social('c',{action:'comment',postId:post.id,text:'Comentário'});await social('c',{action:'like',postId:post.id,liked:true});assert.equal((await query('social','action=feed','c')).items[0].comments[0].author.username,'usuario_c');assert.equal((await query('social','action=feed','b')).items.length,0);
 await social('a',{action:'block',target:'user-c'});assert.equal((await query('social','action=feed','c')).items.length,0);assert.equal((await call('social','POST',{action:'comment',postId:post.id,text:'bloqueado'},'c')).status,403);await social('a',{action:'unblock',target:'user-c'});await social('a',{action:'request',target:'user-c'});await social('c',{action:'accept',target:'user-a'});
-await json('account','POST',{action:'create'});const invite=await json('account','POST',{action:'invite'});await json('account','POST',{action:'join',code:invite.code},'b');
+
 await json('account','POST',{action:'create'},'c');const invite2=await json('account','POST',{action:'invite'},'c');await json('account','POST',{action:'join',code:invite2.code},'d');
 await social('a',{action:'couple-request',target:'user-c'});const cf=(await social('b')).coupleRequests[0];for(const who of ['b','c','d'])await social(who,{action:'couple-approve',id:cf.id});assert.equal((await social('a')).coupleRequests[0].accepted,true);
 await social('a',{action:'couple-photo',photo:'data:image/jpeg;base64,/9j/2Q=='});const cp=(await social('b')).couplePhoto;assert.equal(cp.photo,'');assert.equal((await call('social','POST',{action:'approve-photo',revision:cp.revision})).status,409);await social('b',{action:'approve-photo',revision:cp.revision});assert.match((await social('a')).couplePhoto.photo,/jpeg/);

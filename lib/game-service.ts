@@ -37,7 +37,7 @@ export async function gameRoute(req:Request,e:Env,u:User){
   const couple=pair?(await one(e,'SELECT COALESCE(SUM(amount),0) AS n FROM cd_couple_xp WHERE couple_id=?',pair)).n:0;
   const activities=[];if(preference)for(const a of await rows(e,'SELECT * FROM cd_activities WHERE couple_id=? OR creator=? ORDER BY created_at DESC LIMIT 200',pair||'',u.id)){try{activities.push(await activityAccess(e,u.id,a.id));}catch{}}
   const catalog=preference&&pair?await rows(e,'SELECT x.*,COALESCE(m.favorite,0) AS favorite,COALESCE(m.wish,0) AS wish,EXISTS(SELECT 1 FROM cd_experience_awards w WHERE w.couple_id=? AND w.experience_id=x.id) AS completed FROM cd_experiences x LEFT JOIN cd_experience_marks m ON m.experience_id=x.id AND m.user_id=? WHERE x.couple_id IS NULL OR x.couple_id=? ORDER BY x.title',pair,u.id,pair):[];
-  for(const a of activities){a.approvals=await rows(e,'SELECT user_id,kind FROM cd_activity_approvals WHERE activity_id=?',a.id);a.participantNames=await rows(e,'SELECT user_id,name FROM cd_profiles WHERE user_id IN(SELECT value FROM json_each(?))',a.participants);delete a.people;}
+  for(const a of activities){a.shareProposal=await one(e,'SELECT text,revision,published FROM cd_share_proposals WHERE activity_id=?',a.id);a.approvals=await rows(e,'SELECT user_id,kind FROM cd_activity_approvals WHERE activity_id=?',a.id);a.participantNames=await rows(e,'SELECT user_id,name FROM cd_profiles WHERE user_id IN(SELECT value FROM json_each(?))',a.participants);delete a.people;}
   const history=await rows(e,'SELECT id,amount,reason,created_at FROM cd_xp WHERE user_id=? ORDER BY created_at DESC LIMIT 100',u.id);
   const confirmed=activities.filter(a=>a.status==='confirmed'),badges=[];if(confirmed.length)badges.push('Primeira conexão confirmada');if(confirmed.filter(a=>a.kind!=='experience').length>=10)badges.push('Dez momentos juntos');if(individual>=1000)badges.push('1000 XP');if(couple>=5000)badges.push('5000 XP em dupla');if(confirmed.some(a=>a.kind==='weekly'))badges.push('Primeira missão semanal');
   return {adult:!!preference,notifications:preference?.notifications!==0,admin,individual:level(individual),couple:level(couple),coupleId:pair,activities,catalog,history,badges,daily:pair?await one(e,'SELECT * FROM cd_daily WHERE couple_id=? AND date=?',pair,gameDay()):null,config:admin?await rows(e,'SELECT * FROM cd_game_config'):[],audit:admin?await rows(e,'SELECT * FROM cd_game_audit ORDER BY created_at DESC LIMIT 100'):[]};
@@ -56,6 +56,7 @@ export async function gameRoute(req:Request,e:Env,u:User){
  }
  if(b.action==='create'||b.action==='experience-done'||b.action==='weekly'){
   const count=(await one(e,'SELECT COUNT(*) AS n FROM cd_activities WHERE creator=? AND created_at>?',u.id,Date.now()-86400000)).n;if(count>=15)fail('Limite de 15 propostas por dia atingido.',429);
+  let approvedPoints:{individual:number;couple:number}|null=null;if(b.action==='create'){const approved=await one(e,'SELECT x.*,u.mode,u.individual,u.couple FROM cd_experiences x JOIN cd_catalog_updates u ON u.experience_id=x.id WHERE x.id=? AND x.couple_id IS NULL',String(b.catalogId||''));if(!approved||approved.mode!==(b.kind||'partner'))fail('Selecione um desafio aprovado. Ideias novas vão primeiro para análise.');b.title=approved.title;b.description=approved.description;b.category=approved.category;b.intensity=approved.difficulty;approvedPoints={individual:approved.individual,couple:approved.couple};}
   let targetPair=pair,people=[current.find(x=>x!==u.id)],kind=b.kind||'partner',title=b.title,description=b.description,category=b.category,intensity=b.intensity||'Leve',visibility=b.visibility||'private',experienceId=null;
   if(b.action==='experience-done'){if(b.consent!==true)fail('Confirme sua participação voluntária.');const x=await one(e,'SELECT * FROM cd_experiences WHERE id=? AND (couple_id IS NULL OR couple_id=?)',b.id,pair);if(!x)fail('Experiência indisponível.',403);kind='experience';title=x.title;description=x.description;category=x.category;people=current;experienceId=x.id;visibility='private';}
   else if(b.action==='weekly'){kind='weekly';title='Um momento de conexão nesta semana';description='Planejem e reservem juntos um momento para conversar ou fazer uma atividade que ambos desejem.';category='Conexão';people=current;visibility='private';const week=Math.floor((Date.now()+3*86400000)/604800000);experienceId='week:'+week;if(await one(e,'SELECT 1 FROM cd_activities WHERE couple_id=? AND kind=\'weekly\' AND experience_id=? AND status NOT IN(\'rejected\',\'cancelled\')',pair,experienceId))fail('Vocês já têm uma missão nesta semana.');}
@@ -67,7 +68,7 @@ export async function gameRoute(req:Request,e:Env,u:User){
   if(kind!=='experience'&&!['Romântico','Carinho','Diversão','Surpresa','Aventura','Picante','Conexão'].includes(category))fail('Categoria inválida.');if(visibility==='social'&&!['Romântico','Carinho','Diversão','Surpresa','Aventura','Conexão'].includes(category))fail('Esta categoria é exclusiva do casal.');if(!['private','social'].includes(visibility)||!['Leve','Moderado','Avançado'].includes(intensity))fail('Confira intensidade e privacidade.');
   if(b.deadline&&(!/^\d{4}-\d{2}-\d{2}$/.test(b.deadline)||!Number.isFinite(Date.parse(b.deadline+'T12:00:00Z'))||new Date(b.deadline+'T12:00:00Z').toISOString().slice(0,10)!==b.deadline||b.deadline<gameDay()))fail('Prazo inválido.');
   for(const id of people)if(await blocked(e,u.id,id))fail('Destinatário indisponível.');
-  const config=await one(e,'SELECT individual,couple FROM cd_game_config WHERE kind=?',kind),id=crypto.randomUUID(),now=Date.now();
+  const config=approvedPoints||await one(e,'SELECT individual,couple FROM cd_game_config WHERE kind=?',kind),id=crypto.randomUUID(),now=Date.now();
   await stmt(e,'INSERT INTO cd_activities VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',id,u.id,targetPair,JSON.stringify(people),kind,title.trim(),description,category,intensity,visibility,b.deadline||null,'proposed',experienceId,JSON.stringify(config),now,now).run();
   const a=await one(e,'SELECT * FROM cd_activities WHERE id=?',id);if(kind==='experience')await stmt(e,'INSERT INTO cd_activity_approvals VALUES(?,?,?)',id,u.id,'complete').run();await notifyActivity(e,a,'proposal');return {ok:true,id};
  }
@@ -90,7 +91,17 @@ export async function gameRoute(req:Request,e:Env,u:User){
   if(a.creator!==u.id)fail('Somente quem propôs pode confirmar.',403);if(a.status==='confirmed')return {ok:true};if(a.status!=='reported')fail('Aguarde a conclusão dos participantes.');if(b.consent!==true)fail('Confirme a validação da atividade.');await e.DB!.batch([stmt(e,"UPDATE cd_activities SET status='confirmed',updated_at=? WHERE id=? AND status='reported'",Date.now(),a.id),...await award(e,a)]);await notifyActivity(e,a,'confirmed');return {ok:true};
  }
  if(b.action==='share'){
-  if(a.visibility!=='social'||a.category==='Picante'||a.status!=='confirmed'||!participants.includes(u.id))fail('Esta atividade não está disponível para compartilhar.',403);if(typeof b.text!=='string'||b.text.length>500)fail('Use até 500 caracteres.');await stmt(e,'INSERT INTO cd_posts VALUES(?,?,?,?)',crypto.randomUUID(),u.id,'Concluímos uma atividade juntos! '+b.text.trim(),Date.now()).run();return {ok:true};
+  if(a.status!=='confirmed'||!current.includes(u.id)||a.couple_id!==pair)fail('Somente o casal participante pode autorizar a publicação.',403);
+  if(typeof b.text!=='string'||b.text.length>500)fail('Use até 500 caracteres.');
+  const previous=await one(e,'SELECT * FROM cd_share_proposals WHERE activity_id=?',a.id);if(previous?.published)return {ok:true};
+  const text=b.text.trim(),revision=previous?.text===text?previous.revision:crypto.randomUUID();
+  await e.DB!.batch([
+   stmt(e,'INSERT INTO cd_share_proposals(activity_id,proposer,couple_id,text,revision) VALUES(?,?,?,?,?) ON CONFLICT(activity_id) DO UPDATE SET text=excluded.text,revision=excluded.revision WHERE published=0',a.id,u.id,pair,text,revision),
+   stmt(e,'INSERT INTO cd_share_approvals VALUES(?,?,?) ON CONFLICT(activity_id,user_id) DO UPDATE SET revision=excluded.revision',a.id,u.id,revision),
+   stmt(e,"INSERT INTO cd_posts(id,user_id,body,created_at) SELECT ?,?,? || text,? FROM cd_share_proposals p WHERE activity_id=? AND revision=? AND published=0 AND (SELECT COUNT(*) FROM cd_share_approvals v JOIN cd_members m ON m.user_id=v.user_id WHERE v.activity_id=p.activity_id AND v.revision=p.revision AND m.couple_id=p.couple_id)=2 ON CONFLICT(id) DO NOTHING",'activity-share:'+a.id,u.id,'Uma conquista a dois! '+JSON.parse(a.points).couple+' XP do casal. ',Date.now(),a.id,revision),
+   stmt(e,"UPDATE cd_share_proposals SET published=1 WHERE activity_id=? AND EXISTS(SELECT 1 FROM cd_posts WHERE id=?)",a.id,'activity-share:'+a.id)
+  ]);return {ok:true};
  }
+
  fail('Ação inválida.');
 }

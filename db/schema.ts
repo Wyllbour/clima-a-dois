@@ -15,10 +15,10 @@ export const cdDeletedAccounts=sqliteTable('cd_deleted_accounts',{userId:text('u
 export const cdMessages=sqliteTable('cd_messages',{id:text('id').primaryKey(),coupleId:text('couple_id').notNull().references(()=>cdCouples.id),authorId:text('author_id').notNull(),body:text('body').notNull(),createdAt:integer('created_at').notNull()},t=>[index('cd_messages_couple_time').on(t.coupleId,t.createdAt)]);
 
 export const socialProfiles=sqliteTable('cd_social',{userId:text('user_id').primaryKey(),username:text('username').notNull(),code:text('code').notNull(),bio:text('bio').notNull().default(''),photo:text('photo').notNull().default(''),visibility:text('visibility').notNull().default('friends'),showCouple:integer('show_couple').notNull().default(0),emailHash:text('email_hash').notNull(),createdAt:integer('created_at').notNull()},t=>[uniqueIndex('social_username').on(t.username),uniqueIndex('social_code').on(t.code),uniqueIndex('social_email').on(t.emailHash)]);
-export const referralsPending=sqliteTable('cd_referral_pending',{emailHash:text('email_hash').primaryKey(),invitee:text('invitee').notNull(),inviter:text('inviter').notNull(),createdAt:integer('created_at').notNull()},t=>[uniqueIndex('pending_invitee').on(t.invitee)]);
+export const referralsPending=sqliteTable('cd_referral_pending',{coupleId:text('couple_id'),emailHash:text('email_hash').primaryKey(),invitee:text('invitee').notNull(),inviter:text('inviter').notNull(),createdAt:integer('created_at').notNull()},t=>[uniqueIndex('pending_invitee').on(t.invitee)]);
 export const referrals=sqliteTable('cd_referrals',{invitee:text('invitee').primaryKey(),inviter:text('inviter').notNull(),emailHash:text('email_hash').notNull(),createdAt:integer('created_at').notNull()},t=>[uniqueIndex('referral_email').on(t.emailHash),index('referral_inviter').on(t.inviter,t.createdAt)]);
 export const xpLedger=sqliteTable('cd_xp',{id:text('id').primaryKey(),userId:text('user_id').notNull(),amount:integer('amount').notNull(),reason:text('reason').notNull(),createdAt:integer('created_at').notNull()},t=>[index('xp_user').on(t.userId,t.createdAt)]);
-export const friends=sqliteTable('cd_friends',{low:text('low').notNull(),high:text('high').notNull(),requester:text('requester').notNull(),status:text('status').notNull(),source:text('source').notNull(),createdAt:integer('created_at').notNull()},t=>[primaryKey({columns:[t.low,t.high]}),index('friends_high').on(t.high,t.status)]);
+export const friends=sqliteTable('cd_friends',{coupleId:text('couple_id'),targetCoupleId:text('target_couple_id'),low:text('low').notNull(),high:text('high').notNull(),requester:text('requester').notNull(),status:text('status').notNull(),source:text('source').notNull(),createdAt:integer('created_at').notNull()},t=>[primaryKey({columns:[t.low,t.high]}),index('friends_high').on(t.high,t.status)]);
 export const blocks=sqliteTable('cd_blocks',{userId:text('user_id').notNull(),target:text('target').notNull()},t=>[primaryKey({columns:[t.userId,t.target]}),index('blocks_target').on(t.target)]);
 export const notifications=sqliteTable('cd_notifications',{id:text('id').primaryKey(),userId:text('user_id').notNull(),actor:text('actor'),kind:text('kind').notNull(),message:text('message').notNull(),read:integer('read').notNull().default(0),createdAt:integer('created_at').notNull()},t=>[index('notifications_user').on(t.userId,t.createdAt)]);
 export const socialPosts=sqliteTable('cd_posts',{id:text('id').primaryKey(),userId:text('user_id').notNull(),body:text('body').notNull(),createdAt:integer('created_at').notNull()},t=>[index('posts_time').on(t.createdAt,t.id)]);
@@ -38,3 +38,31 @@ export const gameConfig=sqliteTable('cd_game_config',{kind:text('kind').primaryK
 export const gameAdmins=sqliteTable('cd_game_admins',{userId:text('user_id').primaryKey()});
 export const gameAudit=sqliteTable('cd_game_audit',{id:text('id').primaryKey(),userId:text('user_id').notNull(),action:text('action').notNull(),details:text('details').notNull(),createdAt:integer('created_at').notNull()});
 export const gamePreferences=sqliteTable('cd_game_preferences',{userId:text('user_id').primaryKey(),adultAt:integer('adult_at').notNull(),notifications:integer('notifications').notNull().default(1)});
+
+export const cdPlaySessions=sqliteTable("cd_play_sessions",{id:text("id").primaryKey(),host:text("host").notNull(),coupleId:text("couple_id").notNull(),game:text("game").notNull(),mode:text("mode").notNull(),intensity:text("intensity").notNull(),reveal:integer("reveal").notNull().default(0),state:text("state").notNull(),version:integer("version").notNull().default(0),round:integer("round").notNull().default(0),turn:integer("turn").notNull().default(0),content:text("content").notNull().default("{}"),startedAt:integer("started_at"),updatedAt:integer("updated_at").notNull(),expiresAt:integer("expires_at").notNull()});
+
+export const cdPlayPeople=sqliteTable("cd_play_people",{sessionId:text("session_id").notNull(),userId:text("user_id").notNull(),coupleId:text("couple_id"),accepted:integer("accepted").notNull().default(0),lastSeen:integer("last_seen").notNull().default(0)},t=>[primaryKey({columns:[t.sessionId,t.userId]})]);
+
+export const cdPlayEvents=sqliteTable("cd_play_events",{sessionId:text("session_id").notNull(),eventId:text("event_id").notNull(),version:integer("version").notNull(),createdAt:integer("created_at").notNull()},t=>[primaryKey({columns:[t.sessionId,t.eventId]}),uniqueIndex('play_event_version').on(t.sessionId,t.version)]);
+
+export const cdPlayAnswers=sqliteTable("cd_play_answers",{sessionId:text("session_id").notNull(),round:integer("round").notNull(),userId:text("user_id").notNull(),answer:text("answer").notNull()},t=>[primaryKey({columns:[t.sessionId,t.round,t.userId]})]);
+
+export const cdPlayFavorites=sqliteTable("cd_play_favorites",{userId:text("user_id").notNull(),game:text("game").notNull()},t=>[primaryKey({columns:[t.userId,t.game]})]);
+
+export const cdStories=sqliteTable("cd_stories",{id:text("id").primaryKey(),author:text("author").notNull(),coupleId:text("couple_id"),partner:text("partner"),approved:integer("approved").notNull().default(0),image:text("image").notNull(),createdAt:integer("created_at").notNull(),expiresAt:integer("expires_at").notNull()});
+
+export const cdStoryViews=sqliteTable("cd_story_views",{storyId:text("story_id").notNull(),userId:text("user_id").notNull(),consumedAt:integer("consumed_at").notNull()},t=>[primaryKey({columns:[t.storyId,t.userId]})]);
+
+export const cdSuggestions=sqliteTable("cd_suggestions",{id:text("id").primaryKey(),kind:text("kind").notNull(),title:text("title").notNull(),description:text("description").notNull(),category:text("category").notNull(),mode:text("mode").notNull(),intensity:text("intensity").notNull(),xp:integer("xp").notNull(),state:text("state").notNull().default("pending"),createdAt:integer("created_at").notNull(),publishedId:text("published_id")});
+
+export const cdCatalogSeen=sqliteTable("cd_catalog_seen",{userId:text("user_id").primaryKey(),seenAt:integer("seen_at").notNull()});
+
+export const cdCatalogUpdates=sqliteTable("cd_catalog_updates",{experienceId:text("experience_id").primaryKey(),createdAt:integer("created_at").notNull(),mode:text("mode").notNull(),individual:integer("individual").notNull(),couple:integer("couple").notNull()});
+
+export const cdShareProposals=sqliteTable("cd_share_proposals",{activityId:text("activity_id").primaryKey(),proposer:text("proposer").notNull(),coupleId:text("couple_id").notNull(),text:text("text").notNull(),revision:text("revision").notNull(),published:integer("published").notNull().default(0)});
+
+export const cdShareApprovals=sqliteTable("cd_share_approvals",{activityId:text("activity_id").notNull(),userId:text("user_id").notNull(),revision:text("revision").notNull()},t=>[primaryKey({columns:[t.activityId,t.userId]})]);
+
+export const cdPrivateChats=sqliteTable("cd_private_chats",{id:text("id").primaryKey(),kind:text("kind").notNull(),members:text("members").notNull(),createdAt:integer("created_at").notNull()},t=>[uniqueIndex('cd_private_chat_members').on(t.kind,t.members)]);
+
+export const cdPrivateMessages=sqliteTable("cd_private_messages",{id:text("id").notNull(),chatId:text("chat_id").notNull(),author:text("author").notNull(),body:text("body").notNull(),createdAt:integer("created_at").notNull()},t=>[primaryKey({columns:[t.chatId,t.id]}),index('cd_private_messages_time').on(t.chatId,t.createdAt)]);

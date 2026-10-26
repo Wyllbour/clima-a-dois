@@ -1,5 +1,7 @@
 # Migração GitHub / Cloudflare — preparação
 
+> Atualização 26/10/2026: as seções abaixo registram a preparação inicial. O handoff confirmou posteriormente o Worker de teste e o D1 com binding `DB`. Esta branch adiciona duas migrações e recursos sociais/PWA descritos em [ATUALIZACOES-2026-10-26.md](ATUALIZACOES-2026-10-26.md). Não considerar os bloqueios históricos abaixo como diagnóstico vivo. Auth isolado, bootstrap e validação remota continuam pendentes.
+
 ## Inspeção
 Origem: `/workspace/sites/clima-a-dois`. Destino GitHub verificado: `Wyllbour/clima-a-dois`, privado. Migração do código preparada em develop para revisão; não integra produção automaticamente.
 

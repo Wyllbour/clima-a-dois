@@ -1,4 +1,5 @@
 import { gameRoute, dailyStatement } from './game-service';
+import { communityRoute } from './community-service';
 import { SocialError, socialRoute, referralInfo, prepareReferral, bindReferral, admission, ensureSocial, deleteSocial } from './social-service';
 // The browser talks only to this origin. Supabase owns credentials and sessions;
 // D1 owns application data and authorizes every calendar operation.
@@ -108,7 +109,7 @@ async function accountState(req: Request, env: AppEnv, user: Person) {
   await migrateLegacy(req, env, user);
   const mine = (await env.DB!.prepare('SELECT name FROM cd_profiles WHERE user_id=?').bind(user.id).all<{ name: string }>()).results[0];
   const couple = await membership(env, user.id);
-  return { user: { id: user.id, name: mine.name, email: user.email }, couple: couple ? { id: couple.id, partner: couple.partner ? { name: couple.partner.name } : null } : null };
+  return { user: { id: user.id, name: mine.name, email: user.email }, couple: couple ? { id: couple.id, partner: couple.partner ? { id: couple.partner.user_id, name: couple.partner.name } : null } : null };
 }
 async function authRoute(req: Request, env: AppEnv) {
   const body = await json(req, 12000);
@@ -301,12 +302,13 @@ async function chatRoute(req: Request, env: AppEnv, user: Person) {
   if(!saved.meta.changes)throw new Problem(409,'O vínculo mudou. Sua mensagem não foi enviada.');
   return response({sent:true});
 }
-export async function handleApp(req: Request, env: AppEnv, route: 'auth' | 'account' | 'entries' | 'chat' | 'social' | 'game') {
+export async function handleApp(req: Request, env: AppEnv, route: 'auth' | 'account' | 'entries' | 'chat' | 'social' | 'game' | 'community') {
   try {
     if (!env.DB) throw new Problem(503, 'Armazenamento indisponível.');
     if (route === 'auth') return await authRoute(req, env);
     const user = await person(req, env);
     if (route === 'game') return response(await gameRoute(req,env,user));
+    if (route === 'community') return response(await communityRoute(req,env,user));
     if (route === 'social') return response(await socialRoute(req,env,user));
     if (route === 'chat') return await chatRoute(req,env,user);
     return route === 'account' ? await accountRoute(req, env, user) : await entriesRoute(req, env, user);
