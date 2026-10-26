@@ -102,7 +102,7 @@ finally {
 playDialog.addEventListener('close', () => { playRoom = null; loadPlay(); });
 async function loadStories() { if (!account)
     return; try {
-    storyState = (await community('stories')).items;
+    storyState = (await community('stories&includeSeen=1')).items;
     renderFeedFriends();
 }
 catch { } }
@@ -118,8 +118,8 @@ renderFeedFriends = function () {
     for (const s of storyState) {
         if (s.author === account.user.id || s.partner === account.user.id) {
             const b = document.createElement('button');
-            b.className = 'story-new';
-            b.innerHTML = '<span class="social-avatar">♡</span><small>' + (s.canApprove ? 'Aprovar nosso status' : 'Meu status') + '</small>';
+            b.className = s.seen ? 'story-seen' : 'story-new';b.dataset.statusId=s.id;
+            b.innerHTML = '<span class="social-avatar">♡</span><small>' + (s.canApprove ? 'Aprovar nosso status' : s.seen ? 'Já visualizado' : 'Meu status') + '</small>';
             b.onclick = () => consumeStory(s.id);
             parent.append(b);
         }
@@ -127,10 +127,10 @@ renderFeedFriends = function () {
     for (const b of parent.querySelectorAll('[data-social-action=view]')) {
         const id = b.dataset.id, stories = storyState.filter(s => s.approved && (s.author === id || s.partner === id));
         if (stories.length) {
-            b.classList.add('story-new');
+            const unseen=stories.filter(s=>!s.seen);b.classList.add(unseen.length?'story-new':'story-seen');b.dataset.statusId=(unseen[0]||stories[0]).id;
             b.removeAttribute('data-social-action');
-            b.onclick = () => consumeStory(stories[0].id);
-            b.title = 'Abrir status de visualização única';
+            b.onclick = () => consumeStory(b.dataset.statusId);
+            b.title=unseen.length?'Abrir status de visualização única':'Já visualizado';b.setAttribute('aria-label','Status de '+(b.querySelector('small')?.textContent||'amigo')+(unseen.length?'':' — Já visualizado'));if(!unseen.length)b.querySelector('small').insertAdjacentHTML('beforeend','<span class="status-seen-label">Já visualizado</span>');
         }
     }
 };
@@ -177,28 +177,7 @@ async function openCamera() {
     } };
 }
 storyDialog.addEventListener('close', stopCamera);
-async function consumeStory(id) { try {
-    const s = await community('story-consume', { id });
-    const body = storyViewer.querySelector('.dialog-body');
-    body.innerHTML = '<p>Esta abertura já foi registrada. Ao fechar, a imagem não poderá ser reaberta. Capturas de tela continuam possíveis.</p><img alt="Status privado">' + (s.canApprove ? '<button class="primary" id="approveStory">Aprovar publicação conjunta</button>' : '');
-    body.querySelector('img').src = s.image;
-    storyViewer.showModal();
-    if (s.canApprove)
-        document.getElementById('approveStory').onclick = async (e) => { e.target.disabled = true; try {
-            await community('story-approve', { id, consent: true });
-            toast('Status conjunto aprovado.');
-            storyViewer.close();
-        }
-        catch (error) {
-            toast(error.message);
-            e.target.disabled = false;
-        } };
-    await loadStories();
-}
-catch (e) {
-    toast(e.message);
-} }
-storyViewer.addEventListener('close', () => { storyViewer.querySelector('.dialog-body').textContent = ''; });
+async function consumeStory(id) { if(typeof openStatusViewer==='function')return openStatusViewer(id);toast('Não foi possível abrir os status. Recarregue o app.'); }
 const challengeTools = document.createElement('div');
 challengeTools.innerHTML = '<button class="outline" id="suggestChallenge">Sugerir novo desafio</button> <button class="outline" id="newChallenges">Novidades <span id="catalogBadge"></span></button><div id="approvedChallenges"></div>';
 document.getElementById('game-challenges').prepend(challengeTools);
@@ -362,8 +341,6 @@ setInterval(async () => { if (!account || document.hidden)
 setInterval(() => { if (account && !document.hidden && currentView === 'feed')
     loadStories(); }, 15000);
 document.addEventListener('visibilitychange', () => { if (document.hidden) {
-    if (storyViewer.open)
-        storyViewer.close();
     if (storyDialog.open)
         storyDialog.close();
 } });
