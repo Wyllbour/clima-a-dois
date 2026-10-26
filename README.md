@@ -69,3 +69,7 @@ Comandos de validação usados no projeto: `node tests/storage.mjs`, `node tests
 Use `.env.example` apenas como referência de nomes. Configure os valores reais no ambiente seguro e nunca no Git. As sete migrações SQL em `drizzle/` contêm esquema e configuração mínima, sem exportação de usuários. Para staging, criar banco novo e configurar Auth isolado; o bootstrap das primeiras contas ainda precisa ser implementado.
 
 Encontrar pessoas: layout em cards, filtros Todos/Meus amigos/Novos perfis e busca paginada com permissões existentes. Não há indicadores de localização, idade ou presença online. Verificação visual desta revisão ainda pendente.
+
+## Workers standalone de staging
+
+Guia: [Cloudflare staging](docs/CLOUDFLARE-STAGING.md). Novo entrypoint reutiliza o frontend e APIs atuais sem a infraestrutura de publicação Sites. `pnpm run build:cloudflare` empacota sem publicar; `pnpm run test:cloudflare` verifica o roteamento. O D1 real ainda precisa ser criado e vinculado.

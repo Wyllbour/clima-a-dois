@@ -7,7 +7,7 @@ Stack: HTML/CSS/JS em public/, Vinext 1 beta e Vite 8, Worker HTTP, D1/SQLite co
 
 Variáveis da aplicação: SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY. Nenhuma service_role é necessária no app. Não reutilizar o projeto Auth de produção silenciosamente: D1 vazio não isola identidades do Supabase. Configurar projeto Auth de staging e callbacks exatos.
 
-Build atual: helper Sites `build-site.mjs`, que executa o build Vinext. O vite.config.ts contém integração Sites e bindings gerados. Não executar deploy direto na conta Cloudflare antes de adaptar/configurar o build standalone e fornecer IDs reais do D1 de staging. Não reutilizar IDs placeholder.
+Build atual: helper Sites `build-site.mjs`, que executa o build Vinext. O vite.config.ts contém integração Sites e bindings gerados. Foi adicionado o entrypoint standalone cloudflare/worker.ts, que reutiliza as APIs e frontend existentes. O empacotamento usa wrangler.staging.json e build:cloudflare. O binding D1 ainda precisa do ID real; a configuração começa sem banco. Ver docs/CLOUDFLARE-STAGING.md. Não executar deploy antes de configurar o staging real.
 
 ## Bloqueios
 O painel Cloudflare acessível ao executor está sem autenticação. Não existe integração Cloudflare disponível entre os conectores encontrados. A sessão do navegador remoto não equivale ao Chrome autenticado no computador do proprietário.
