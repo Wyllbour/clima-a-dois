@@ -1,4 +1,5 @@
 import { SocialError, stmt, rows, one, blocked, relation, activePair, coupleRequests } from './social-service';
+import {truthConfig,mutateTruth} from './truth-game';
 type Env = {
     DB?: D1Database;
 };
@@ -113,6 +114,7 @@ async function room(e: Env, id: string, user: string) {
 async function viewRoom(e: Env, id: string, user: string) {
     const { s, people } = await room(e, id, user), answers = await rows(e, 'SELECT user_id,answer FROM cd_play_answers WHERE session_id=? AND round=?', id, s.round), all = answers.length === people.length;
     const config = await one(e, "SELECT individual,couple FROM cd_game_config WHERE kind='multiplayer'");
+    if(s.game==='truth'&&JSON.parse(s.content).truthVersion===1){const c=JSON.parse(s.content);return {...s,content:c,people:c.seats.map((id:string)=>{const p=people.find(p=>p.user_id===id);return {id,name:p?.name||'Participante',accepted:!!p?.accepted,online:p?.last_seen>Date.now()-20000};}),history:(await rows(e,'SELECT payload FROM cd_truth_rounds WHERE session_id=? ORDER BY round DESC LIMIT 5',s.id)).map(r=>JSON.parse(r.payload)),rewardRules:'Resposta: +5 XP; desafio cumprido: +8 XP; participação na rodada concluída: +2 XP. Limite de 60 XP por pessoa/dia em jogos. Respostas e desafios ficam privados nesta sala.'};}
     return { ...s, content: JSON.parse(s.content), people: people.map(p => ({ id: p.user_id, name: p.name, accepted: !!p.accepted, online: p.last_seen > Date.now() - 20000 })), answers: answers.map(a => ({ userId: a.user_id, answer: a.user_id === user || s.reveal && all ? a.answer : undefined })), allAnswered: all, reward: config, rewardRules: 'Mínimo de 5 rodadas, 3 minutos e conclusão por todos. Uma recompensa por jogo/dia; até 60 XP por dia.' };
 }
 async function mutateRoom(e: Env, u: User, b: any) {
@@ -136,6 +138,7 @@ async function mutateRoom(e: Env, u: User, b: any) {
         return viewRoom(e, s.id, u.id);
     if (!Number.isInteger(b.version) || b.version !== s.version)
         fail('A sala mudou. Atualize antes de continuar.', 409);
+    if(s.game==='truth'&&JSON.parse(s.content).truthVersion===1){await mutateTruth(e,u.id,b,s,people);return viewRoom(e,s.id,u.id);}
     let state = s.state, round = s.round, turn = s.turn, c = s.content, started = s.started_at;
     if (['play-exit', 'play-decline'].includes(b.action))
         state = 'cancelled';
@@ -283,7 +286,7 @@ export async function communityRoute(req: Request, e: Env, u: User) {
     const rate = await one(e, 'INSERT INTO cd_rate_limits(key,hits,expires_at) VALUES(?,1,?) ON CONFLICT(key) DO UPDATE SET hits=hits+1 RETURNING hits', 'community:' + u.id + ':' + Math.floor(Date.now() / 60000), Date.now() + 120000);
     if (rate.hits > 120)
         fail('Aguarde um minuto.', 429);
-    if (b.action?.startsWith('play-')) {
+    if (b.action?.startsWith('play-') || b.action?.startsWith('truth-')) {
         await adult(e, u.id);
         if (b.action === 'play-favorite') {
             if (!games.some(g => g.id === b.game))
@@ -321,8 +324,9 @@ export async function communityRoute(req: Request, e: Env, u: User) {
             for (const p of people)
                 await adult(e, p.id);
             const id = crypto.randomUUID(), now = Date.now();
+            const initialContent=b.game==='truth'?truthConfig(u.id,people.map(p=>p.id),b):{};
             await e.DB!.batch([
-                stmt(e, 'INSERT INTO cd_play_sessions(id,host,couple_id,game,mode,intensity,reveal,state,updated_at,expires_at) VALUES(?,?,?,?,?,?,?,?,?,?)', id, u.id, host.id, b.game, b.mode, b.intensity, b.reveal === true ? 1 : 0, 'waiting', now, now + 3600000),
+                stmt(e, 'INSERT INTO cd_play_sessions(id,host,couple_id,game,mode,intensity,reveal,state,updated_at,expires_at,content) VALUES(?,?,?,?,?,?,?,?,?,?,?)', id, u.id, host.id, b.game, b.mode, b.intensity, b.game==='truth'||b.reveal === true ? 1 : 0, 'waiting', now, now + 3600000,JSON.stringify(initialContent)),
                 ...people.map(p => stmt(e, 'INSERT INTO cd_play_people(session_id,user_id,couple_id,last_seen) VALUES(?,?,?,?)', id, p.id, p.couple, p.id === u.id ? now : 0)),
                 ...people.filter(p=>p.id!==u.id).map(p=>stmt(e,"INSERT INTO cd_notifications(id,user_id,actor,kind,message,created_at) VALUES(?,?,?,'play-invite','Você recebeu um convite para jogar. Confira Jogos no Espaço +18.',?)",'play-invite:'+id+':'+p.id,p.id,u.id,now)),
             ]);
