@@ -66,3 +66,5 @@ export const cdShareApprovals=sqliteTable("cd_share_approvals",{activityId:text(
 export const cdPrivateChats=sqliteTable("cd_private_chats",{id:text("id").primaryKey(),kind:text("kind").notNull(),members:text("members").notNull(),createdAt:integer("created_at").notNull()},t=>[uniqueIndex('cd_private_chat_members').on(t.kind,t.members)]);
 
 export const cdPrivateMessages=sqliteTable("cd_private_messages",{id:text("id").notNull(),chatId:text("chat_id").notNull(),author:text("author").notNull(),body:text("body").notNull(),createdAt:integer("created_at").notNull()},t=>[primaryKey({columns:[t.chatId,t.id]}),index('cd_private_messages_time').on(t.chatId,t.createdAt)]);
+
+export const partnerSignups=sqliteTable('cd_partner_signups',{userId:text('user_id').primaryKey(),emailHash:text('email_hash').notNull(),inviteHash:text('invite_hash').notNull(),coupleId:text('couple_id').notNull(),createdAt:integer('created_at').notNull()},t=>[index('cd_partner_signups_invite').on(t.inviteHash)]);

@@ -1,5 +1,6 @@
 import { gameRoute, dailyStatement } from './game-service';
 import { communityRoute } from './community-service';
+import {isPartnerCode,partnerSignupInfo,preparePartnerSignup,bindPartnerSignup,partnerAdmission} from './partner-signup';
 import { SocialError, socialRoute, referralInfo, prepareReferral, bindReferral, admission, ensureSocial, deleteSocial } from './social-service';
 // The browser talks only to this origin. Supabase owns credentials and sessions;
 // D1 owns application data and authorizes every calendar operation.
@@ -63,8 +64,9 @@ async function person(req: Request, env: AppEnv): Promise<Person> {
   if (!user.id || !user.email || !user.email_confirmed_at) throw new Problem(401, 'Confirme seu e-mail e entre novamente.');
   const deleted = await env.DB!.prepare('SELECT user_id FROM cd_deleted_accounts WHERE user_id = ?').bind(user.id).all();
   if (deleted.results.length) throw new Problem(403, 'Esta conta foi encerrada no Clima a Dois.');
-  await admission(env,user);
+  const partnerEntry=await admission(env,user,()=>partnerAdmission(env,user));
   await profile(env,user);
+  if(partnerEntry)await env.DB!.prepare('DELETE FROM cd_partner_signups WHERE user_id=?').bind(user.id).run();
   await ensureSocial(env,user);
   return user;
 }
@@ -123,7 +125,7 @@ async function authRoute(req: Request, env: AppEnv) {
     if (count.results[0].hits > (action === 'signup' ? 10 : 30)) throw new Problem(429, 'Muitas tentativas. Aguarde 15 minutos.');
     await env.DB!.prepare('DELETE FROM cd_rate_limits WHERE expires_at < ?').bind(Date.now()).run();
   }
-  if (action === 'referral-info') { const inviter=await referralInfo(env,body.code);return response({name:inviter.name}); }
+  if (action === 'referral-info') { const partner=isPartnerCode(body.code),inviter=partner?await partnerSignupInfo(env,body.code):await referralInfo(env,body.code);return response({name:inviter.name,kind:partner?'partner':'friend'}); }
   if (action === 'logout') {
     const token = cookie(req, cookieAccess);
     if (token) { try { await authFetch(env, 'logout?scope=local', 'POST', {}, token); } catch { /* clear local cookies even for expired sessions */ } }
@@ -155,9 +157,16 @@ async function authRoute(req: Request, env: AppEnv) {
   }
   if (typeof body.password !== 'string' || body.password.length > 128 || body.password.length < (action === 'signup' ? 6 : 1)) throw new Problem(400, 'Use uma senha entre 6 e 128 caracteres.');
   if(action==='signup'&&body.adult!==true)throw new Problem(400,'Confirme que tem 18 anos ou mais.');
-  const referral=action==='signup'?await prepareReferral(env,email,body.referralCode):null;
+  const partnerGrant=action==='signup'&&isPartnerCode(body.referralCode)?await preparePartnerSignup(env,email,body.referralCode):null;
+  const referral=action==='signup'&&!partnerGrant?await prepareReferral(env,email,body.referralCode):null;
   const session = await authFetch(env, action === 'signup' ? 'signup?redirect_to=' + redirect : 'token?grant_type=password', 'POST', { email, password: body.password, ...(action === 'signup' ? { data: { name: String(body.name || '').trim().slice(0, 60) } } : {}) });
   if(referral){const id=session.user?.id||session.id;if(!id)throw new Problem(400,'Não foi possível concluir o cadastro. Tente entrar ou recuperar sua conta.');await bindReferral(env,referral,id);}
+  if(partnerGrant){const user=session.user||session;await bindPartnerSignup(env,partnerGrant,{id:user.id,email:user.email||email});}
+  if(action==='login'&&session.access_token&&isPartnerCode(body.referralCode)){
+    const user=await authFetch(env,'user','GET',undefined,session.access_token);
+    const existing=await env.DB!.prepare('SELECT 1 FROM cd_profiles WHERE user_id=?').bind(user.id).all();
+    if(!existing.results.length)await bindPartnerSignup(env,await preparePartnerSignup(env,user.email,body.referralCode),user);
+  }
   return session.access_token ? response({ ok: true }, 200, sessionCookies(session)) : response({ confirmation: true, message: 'Confira seu e-mail para confirmar o cadastro. Depois volte aqui e entre.' });
 }
 async function accountRoute(req: Request, env: AppEnv, user: Person) {
