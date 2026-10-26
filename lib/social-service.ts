@@ -12,26 +12,46 @@ const relation=async(e:Env,a:string,b:string)=>one(e,'SELECT * FROM cd_friends W
 export async function activePair(e:Env,id:string){const m=await one(e,'SELECT couple_id FROM cd_members WHERE user_id=?',id);if(!m)return null;const people=(await rows(e,'SELECT user_id FROM cd_members WHERE couple_id=? ORDER BY user_id',m.couple_id)).map(p=>p.user_id as string);return people.length===2?{id:m.couple_id as string,people}:null;}
 async function requirePair(e:Env,id:string){const p=await activePair(e,id);if(!p)fail('Vincule e confirme seu par para convidar ou solicitar amizade.',403);return p;}
 async function notification(e:Env,id:string,user:string,actor:string,kind:string,message:string){if((await one(e,'SELECT notifications FROM cd_game_preferences WHERE user_id=?',user))?.notifications===0)return;await stmt(e,'INSERT INTO cd_notifications(id,user_id,actor,kind,message,created_at) VALUES(?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING',id,user,actor,kind,message,Date.now()).run();}
-export async function referralInfo(e:Env,code:unknown){if(typeof code!=='string'||!/^CLIMA-[A-Z0-9]{8}$/.test(code.toUpperCase()))fail('Código de indicação inválido.');const p=await one(e,'SELECT s.user_id,p.name FROM cd_social s JOIN cd_profiles p ON p.user_id=s.user_id WHERE s.code=? AND NOT EXISTS(SELECT 1 FROM cd_deleted_accounts d WHERE d.user_id=s.user_id)',String(code).toUpperCase());if(!p)fail('Código de indicação inválido.');if(!await activePair(e,p.user_id))fail('Esse código CLIMA é para amigos. Para cadastrar seu par, gere um convite de casal em Cantinho → Gerenciar vínculo.',403);return p;}
-export async function prepareReferral(e:Env,email:string,code:unknown){const inviter=await referralInfo(e,code),couple=await requirePair(e,inviter.user_id),hash=await emailHash(email);if(await one(e,'SELECT 1 FROM cd_social WHERE email_hash=?',hash))fail('Esta conta já existe. Use Entrar.');return {inviter:inviter.user_id,hash,coupleId:couple.id};}
-export async function bindReferral(e:Env,ref:{inviter:string;hash:string;coupleId:string},id:string){if(!id||id===ref.inviter||(await requirePair(e,ref.inviter)).id!==ref.coupleId)fail('Indicação inválida.');await stmt(e,'INSERT INTO cd_referral_pending(email_hash,invitee,inviter,created_at,couple_id) VALUES(?,?,?,?,?) ON CONFLICT(email_hash) DO NOTHING',ref.hash,id,ref.inviter,Date.now(),ref.coupleId).run();const pending=await one(e,'SELECT * FROM cd_referral_pending WHERE email_hash=?',ref.hash);if(pending.invitee!==id)fail('Há um cadastro pendente para este e-mail. Entre ou recupere sua conta.');}
-export async function admission(e:Env,u:User,partnerEntry?:()=>Promise<boolean>){if(await one(e,'SELECT 1 FROM cd_profiles WHERE user_id=?',u.id))return false;if(partnerEntry&&await partnerEntry())return true;const pending=await one(e,'SELECT * FROM cd_referral_pending WHERE invitee=? AND email_hash=?',u.id,await emailHash(u.email));if(pending&&(await activePair(e,pending.inviter))?.id!==pending.couple_id)fail('O convite foi encerrado. Peça outro convite.',403);if(!pending)fail('Para acessar, cadastre-se com um convite de casal ou de amigos válido.',403);return false;}
+export async function personalInvitation(e:Env,id:string){
+ const now=Date.now(),old=await one(e,'SELECT * FROM cd_personal_invites WHERE inviter=? AND revoked_at IS NULL',id);
+ if(old&&old.expires_at>now)return old;
+ const code='CLIMA-'+crypto.randomUUID().replaceAll('-','').toUpperCase(),key=crypto.randomUUID();
+ await e.DB!.batch([stmt(e,'UPDATE cd_personal_invites SET revoked_at=? WHERE inviter=? AND revoked_at IS NULL AND expires_at<=?',now,id,now),stmt(e,'INSERT INTO cd_personal_invites VALUES(?,?,?,?,?,NULL) ON CONFLICT DO NOTHING',key,id,code,now,now+180*86400000)]);
+ const current=await one(e,'SELECT * FROM cd_personal_invites WHERE inviter=? AND revoked_at IS NULL',id);
+ await stmt(e,'UPDATE cd_social SET code=? WHERE user_id=? AND code<>?',current.code,id,current.code).run();return current;
+}
+export async function referralInfo(e:Env,code:unknown){
+ if(typeof code!=='string'||!/^CLIMA-[A-Z0-9]{8,32}$/.test(code.toUpperCase()))fail('Código de indicação inválido.');
+ const p=await one(e,'SELECT i.id AS invitation_id,i.inviter AS user_id,p.name FROM cd_personal_invites i JOIN cd_profiles p ON p.user_id=i.inviter WHERE i.code=? AND i.revoked_at IS NULL AND i.expires_at>? AND NOT EXISTS(SELECT 1 FROM cd_deleted_accounts d WHERE d.user_id=i.inviter)',code.toUpperCase(),Date.now());
+ if(!p)fail('Convite inválido, revogado ou expirado. Peça um novo código.');return p;
+}
+export async function prepareReferral(e:Env,email:string,code:unknown){const inviter=await referralInfo(e,code),hash=await emailHash(email);if(await one(e,'SELECT 1 FROM cd_social WHERE email_hash=? UNION ALL SELECT 1 FROM cd_referrals WHERE email_hash=?',hash,hash))fail('Esta conta já existe. Use Entrar.');return {inviter:inviter.user_id,hash,invitationId:inviter.invitation_id};}
+export async function bindReferral(e:Env,ref:{inviter:string;hash:string;invitationId:string},id:string){
+ if(!id||id===ref.inviter||await one(e,'SELECT 1 FROM cd_social WHERE user_id=?',id))fail('Indicação inválida.');
+ await stmt(e,'INSERT INTO cd_referral_pending(email_hash,invitee,inviter,created_at,couple_id,invitation_id) SELECT ?,?,?,?,NULL,id FROM cd_personal_invites WHERE id=? AND inviter=? AND revoked_at IS NULL AND expires_at>? ON CONFLICT(email_hash) DO NOTHING',ref.hash,id,ref.inviter,Date.now(),ref.invitationId,ref.inviter,Date.now()).run();
+ const pending=await one(e,'SELECT * FROM cd_referral_pending WHERE email_hash=?',ref.hash);if(!pending||pending.invitee!==id||pending.invitation_id!==ref.invitationId)fail('Convite encerrado ou cadastro já iniciado. Entre ou recupere sua conta.');
+}
+export async function admission(e:Env,u:User,partnerEntry?:()=>Promise<boolean>){
+ if(await one(e,'SELECT 1 FROM cd_profiles WHERE user_id=?',u.id))return false;
+ if(partnerEntry&&await partnerEntry())return true;
+ const pending=await one(e,'SELECT 1 FROM cd_referral_pending r JOIN cd_personal_invites i ON i.id=r.invitation_id WHERE r.invitee=? AND r.email_hash=? AND i.revoked_at IS NULL AND i.expires_at>? AND NOT EXISTS(SELECT 1 FROM cd_deleted_accounts d WHERE d.user_id=r.inviter)',u.id,await emailHash(u.email),Date.now());
+ if(!pending)fail('Para acessar, cadastre-se com um convite de casal ou de amigos válido.',403);return false;
+}
 export async function ensureSocial(e:Env,u:User){
- const hash=await emailHash(u.email),now=Date.now();
- const id=crypto.randomUUID().replaceAll('-','');
- await stmt(e,'INSERT INTO cd_social(user_id,username,code,email_hash,created_at) VALUES(?,?,?,?,?) ON CONFLICT(user_id) DO NOTHING',u.id,'pessoa_'+id.slice(0,12),'CLIMA-'+id.slice(0,8).toUpperCase(),hash,now).run();
- const ref=await one(e,'SELECT * FROM cd_referral_pending WHERE invitee=? AND email_hash=?',u.id,hash);
- if(!ref||ref.inviter===u.id)return;
- const origin=await activePair(e,ref.inviter);if(!origin||origin.id!==ref.couple_id)fail('Este convite foi encerrado. Peça um novo convite.',403);
+ const hash=await emailHash(u.email),now=Date.now(),id=crypto.randomUUID().replaceAll('-','');
+ await stmt(e,'INSERT INTO cd_social(user_id,username,code,email_hash,created_at) VALUES(?,?,?,?,?) ON CONFLICT(user_id) DO NOTHING',u.id,'pessoa_'+id.slice(0,12),'CLIMA-'+id.toUpperCase(),hash,now).run();
+ await personalInvitation(e,u.id);
+ const ref=await one(e,'SELECT * FROM cd_referral_pending WHERE invitee=? AND email_hash=?',u.id,hash);if(!ref||ref.inviter===u.id)return;
  const [low,high]=pair(u.id,ref.inviter);
+ // A single atomic batch freezes the relationship and reward when admission completes.
  await e.DB!.batch([
-  stmt(e,'INSERT INTO cd_referrals(invitee,inviter,email_hash,created_at) VALUES(?,?,?,?) ON CONFLICT DO NOTHING',u.id,ref.inviter,hash,now),
-  stmt(e,"INSERT INTO cd_xp(id,user_id,amount,reason,created_at) SELECT ?,inviter,10,'referral',? FROM cd_referrals WHERE invitee=? ON CONFLICT(id) DO NOTHING",'referral:'+u.id,now,u.id),
-  stmt(e,"INSERT INTO cd_friends(low,high,requester,status,source,created_at) SELECT ?,?,?,'accepted','referral',? WHERE EXISTS(SELECT 1 FROM cd_referrals WHERE invitee=? AND inviter=?) AND NOT EXISTS(SELECT 1 FROM cd_blocks WHERE (user_id=? AND target=?) OR (user_id=? AND target=?)) ON CONFLICT DO NOTHING",low,high,ref.inviter,now,u.id,ref.inviter,low,high,high,low),
-  stmt(e,"INSERT INTO cd_notifications(id,user_id,actor,kind,message,created_at) SELECT ?,inviter,invitee,'referral','Um novo amigo entrou pelo seu convite.',? FROM cd_referrals WHERE invitee=? ON CONFLICT(id) DO NOTHING",'referral:'+u.id,now,u.id),
-  stmt(e,"INSERT INTO cd_notifications(id,user_id,actor,kind,message,created_at) SELECT ?,inviter,invitee,'xp','Você ganhou +10 XP! Um novo amigo entrou no Clima a Dois pelo seu convite.',? FROM cd_referrals WHERE invitee=? ON CONFLICT(id) DO NOTHING",'xp:'+u.id,now,u.id),
-  ...origin.people.filter(p=>p!==ref.inviter).map(p=>stmt(e,"INSERT INTO cd_friends(low,high,requester,status,source,created_at) SELECT ?,?,?,'accepted','referral',? WHERE EXISTS(SELECT 1 FROM cd_referrals WHERE invitee=?) AND NOT EXISTS(SELECT 1 FROM cd_blocks WHERE (user_id=? AND target=?) OR (user_id=? AND target=?)) ON CONFLICT DO NOTHING",...pair(u.id,p),ref.inviter,now,u.id,u.id,p,p,u.id)),
-  stmt(e,'DELETE FROM cd_referral_pending WHERE invitee=?',u.id)
+ stmt(e,"INSERT INTO cd_referrals(invitee,inviter,email_hash,created_at,invitation_id,relationship_status,awarded_xp,inviter_couple_at_redemption) SELECT ?,i.inviter,?,?,i.id,CASE WHEN (SELECT COUNT(*) FROM cd_members WHERE couple_id=m.couple_id)=2 THEN 'couple' ELSE 'single' END,CASE WHEN (SELECT COUNT(*) FROM cd_members WHERE couple_id=m.couple_id)=2 THEN 10 ELSE 5 END,CASE WHEN (SELECT COUNT(*) FROM cd_members WHERE couple_id=m.couple_id)=2 THEN m.couple_id ELSE NULL END FROM cd_personal_invites i LEFT JOIN cd_members m ON m.user_id=i.inviter WHERE i.id=? AND i.inviter=? AND i.revoked_at IS NULL AND i.expires_at>? AND NOT EXISTS(SELECT 1 FROM cd_deleted_accounts WHERE user_id=i.inviter) AND NOT EXISTS(SELECT 1 FROM cd_referrals WHERE inviter=? AND invitee=i.inviter) ON CONFLICT DO NOTHING",u.id,hash,now,ref.invitation_id,ref.inviter,now,u.id),
+ stmt(e,"INSERT INTO cd_xp(id,user_id,amount,reason,created_at) SELECT ?,inviter,awarded_xp,'invitation_verified',? FROM cd_referrals WHERE invitee=? AND relationship_status<>'legacy' ON CONFLICT(id) DO NOTHING",'referral:'+u.id,now,u.id),
+ stmt(e,"INSERT INTO cd_friends(low,high,requester,status,source,created_at) SELECT ?,?,?,'accepted','referral',? WHERE EXISTS(SELECT 1 FROM cd_referrals WHERE invitee=? AND inviter=?) AND NOT EXISTS(SELECT 1 FROM cd_blocks WHERE (user_id=? AND target=?) OR (user_id=? AND target=?)) ON CONFLICT DO NOTHING",low,high,ref.inviter,now,u.id,ref.inviter,low,high,high,low),
+ stmt(e,"INSERT INTO cd_friends(low,high,requester,status,source,created_at) SELECT min(?,m.user_id),max(?,m.user_id),r.inviter,'accepted','referral',? FROM cd_referrals r JOIN cd_members m ON m.couple_id=r.inviter_couple_at_redemption WHERE r.invitee=? AND m.user_id<>r.inviter AND m.user_id<>? AND NOT EXISTS(SELECT 1 FROM cd_blocks WHERE (user_id=? AND target=m.user_id) OR (target=? AND user_id=m.user_id)) ON CONFLICT DO NOTHING",u.id,u.id,now,u.id,u.id,u.id,u.id),
+ stmt(e,"INSERT INTO cd_notifications(id,user_id,actor,kind,message,created_at) SELECT ?,inviter,invitee,'referral','Uma nova conta entrou pelo seu convite.',? FROM cd_referrals WHERE invitee=? ON CONFLICT(id) DO NOTHING",'referral:'+u.id,now,u.id),
+ stmt(e,"INSERT INTO cd_notifications(id,user_id,actor,kind,message,created_at) SELECT ?,inviter,invitee,'xp','Você ganhou +'||awarded_xp||' XP por um cadastro confirmado.',? FROM cd_referrals WHERE invitee=? ON CONFLICT(id) DO NOTHING",'xp:'+u.id,now,u.id),
+ stmt(e,'DELETE FROM cd_referral_pending WHERE invitee=? AND EXISTS(SELECT 1 FROM cd_referrals WHERE invitee=?)',u.id,u.id)
  ]);
 }
 async function profile(e:Env,viewer:string,id:string){
@@ -76,11 +96,12 @@ export async function socialRoute(req:Request,e:Env,u:User){
    const me=await profile(e,u.id,u.id),links=await rows(e,'SELECT * FROM cd_friends WHERE low=? OR high=? ORDER BY created_at DESC LIMIT 200',u.id,u.id),friends=[];
    for(const f of links){const p=await profile(e,u.id,f.low===u.id?f.high:f.low);if(p)friends.push({...p,source:f.source,favorite:p.relationship==='friends'&&(f.low===u.id?!!f.favorite_low:!!f.favorite_high)});}
    const rewards=await rows(e,'SELECT * FROM cd_xp WHERE user_id=? ORDER BY created_at DESC LIMIT 100',u.id),refs=await rows(e,'SELECT * FROM cd_referrals WHERE inviter=? ORDER BY created_at DESC LIMIT 100',u.id);
-   const referrals=[];for(const r of refs){const p=await profile(e,u.id,r.invitee),friend=await relation(e,u.id,r.invitee);referrals.push({createdAt:r.created_at,name:friend?.status==='accepted'&&p&&!p.limited?p.name:'Cadastro válido',xp:10});}
+   const referrals=[];for(const r of refs){const p=await profile(e,u.id,r.invitee),friend=await relation(e,u.id,r.invitee);referrals.push({createdAt:r.created_at,name:friend?.status==='accepted'&&p&&!p.limited?p.name:'Cadastro válido',xp:r.awarded_xp,status:'completed'});}
+   for(const r of await rows(e,'SELECT r.created_at,i.revoked_at,i.expires_at FROM cd_referral_pending r LEFT JOIN cd_personal_invites i ON i.id=r.invitation_id WHERE r.inviter=? ORDER BY r.created_at DESC LIMIT 100',u.id))referrals.push({createdAt:r.created_at,name:'Cadastro pendente',xp:0,status:r.revoked_at||r.expires_at<=Date.now()?'invalid':'pending'});
    const count=(await one(e,'SELECT COUNT(*) AS n FROM cd_referrals WHERE inviter=?',u.id)).n;
-   const notices=await rows(e,'SELECT id,kind,message,read,created_at FROM cd_notifications n WHERE user_id=? AND NOT EXISTS(SELECT 1 FROM cd_blocks b WHERE (b.user_id=? AND b.target=n.actor) OR (b.target=? AND b.user_id=n.actor)) ORDER BY created_at DESC LIMIT 100',u.id,u.id,u.id);
+   const notices=await rows(e,'SELECT id,kind,message,read,created_at,context FROM cd_notifications n WHERE user_id=? AND NOT EXISTS(SELECT 1 FROM cd_blocks b WHERE (b.user_id=? AND b.target=n.actor) OR (b.target=? AND b.user_id=n.actor)) ORDER BY created_at DESC LIMIT 100',u.id,u.id,u.id);
    const member=await one(e,'SELECT couple_id FROM cd_members WHERE user_id=?',u.id);let couplePhoto=null;if(member)couplePhoto=await one(e,'SELECT * FROM cd_couple_social WHERE couple_id=?',member.couple_id);
-   return {canInvite:!!await activePair(e,u.id),canRequest:!!await activePair(e,u.id),me:{...me,sex:(await one(e,'SELECT sex FROM cd_social WHERE user_id=?',u.id))?.sex||'undisclosed'},friends,rewards,referrals,referralCount:count,referralXp:(await one(e,"SELECT COALESCE(SUM(amount),0) AS n FROM cd_xp WHERE user_id=? AND reason='referral'",u.id)).n,notifications:notices,notificationsEnabled:(await one(e,'SELECT notifications FROM cd_game_preferences WHERE user_id=?',u.id))?.notifications!==0,blocks:await rows(e,'SELECT b.target AS id,COALESCE(p.name,\'Perfil encerrado\') AS name FROM cd_blocks b LEFT JOIN cd_profiles p ON p.user_id=b.target WHERE b.user_id=?',u.id),coupleRequests:await coupleRequests(e,u.id),couplePhoto};
+   return {invitationExpiresAt:(await personalInvitation(e,u.id)).expires_at,canInvite:true,invitationReward:await activePair(e,u.id)?10:5,canRequest:!!await activePair(e,u.id),me:{...me,sex:(await one(e,'SELECT sex FROM cd_social WHERE user_id=?',u.id))?.sex||'undisclosed'},friends,rewards,referrals,referralCount:count,referralXp:(await one(e,"SELECT COALESCE(SUM(amount),0) AS n FROM cd_xp WHERE user_id=? AND reason IN ('referral','invitation_verified')",u.id)).n,notifications:notices,notificationsEnabled:(await one(e,'SELECT notifications FROM cd_game_preferences WHERE user_id=?',u.id))?.notifications!==0,blocks:await rows(e,'SELECT b.target AS id,COALESCE(p.name,\'Perfil encerrado\') AS name FROM cd_blocks b LEFT JOIN cd_profiles p ON p.user_id=b.target WHERE b.user_id=?',u.id),coupleRequests:await coupleRequests(e,u.id),couplePhoto};
   }
   fail('Ação inválida.');
  }
@@ -92,6 +113,7 @@ export async function socialRoute(req:Request,e:Env,u:User){
   if(b.sex!==undefined&&!['male','female','undisclosed'].includes(b.sex))fail('Escolha uma das opções de sexo ou prefira não informar.');
   try{await e.DB!.batch([stmt(e,'UPDATE cd_social SET username=?,bio=?,photo=?,visibility=?,show_couple=?,sex=COALESCE(?,sex) WHERE user_id=?',username,b.bio,photo(b.photo),b.visibility,b.showCouple?1:0,b.sex??null,u.id),stmt(e,'UPDATE cd_profiles SET name=? WHERE user_id=?',b.name.trim(),u.id)]);}catch(error){if(error instanceof SocialError)throw error;fail('Não foi possível salvar. O nome de usuário pode já estar em uso.',409);}return {ok:true};
  }
+ if(b.action==='invitation-rotate'){await stmt(e,'UPDATE cd_personal_invites SET revoked_at=? WHERE inviter=? AND revoked_at IS NULL',Date.now(),u.id).run();return {invitation:await personalInvitation(e,u.id)};}
  if(b.action==='read'){await stmt(e,'UPDATE cd_notifications SET read=1 WHERE user_id=?',u.id).run();return {ok:true};}
  if(b.action==='friend-favorite'){
   if(typeof b.target!=='string'||typeof b.favorite!=='boolean'||await blocked(e,u.id,b.target))fail('Amizade indisponível.',403);
@@ -132,6 +154,7 @@ export async function socialRoute(req:Request,e:Env,u:User){
  fail('Ação inválida.');
 }
 export async function deleteSocial(e:Env,id:string){await e.DB!.batch([
+stmt(e,'DELETE FROM cd_push_preferences WHERE user_id=?',id),stmt(e,'DELETE FROM cd_push_mutes WHERE user_id=?',id),stmt(e,'DELETE FROM cd_push_presence WHERE user_id=?',id),stmt(e,'UPDATE cd_personal_invites SET revoked_at=? WHERE inviter=? AND revoked_at IS NULL',Date.now(),id),
 stmt(e,'DELETE FROM cd_partner_signups WHERE user_id=?',id),
 stmt(e,'DELETE FROM cd_stories WHERE author=? OR partner=?',id,id),
 stmt(e,'DELETE FROM cd_story_views WHERE user_id=? OR story_id NOT IN(SELECT id FROM cd_stories)',id),

@@ -45,6 +45,10 @@ export async function mutateTruth(e:Env,user:string,b:any,s:any,people:any[]){
   }else fail('Ação indisponível neste jogo.');
  }
  const commands=[stmt(e,'INSERT INTO cd_play_events VALUES(?,?,?,?)',s.id,b.eventId,s.version+1,now),stmt(e,'UPDATE cd_play_sessions SET state=?,round=?,turn=?,content=?,started_at=?,updated_at=?,version=version+1 WHERE id=? AND version=?',state,round,turn,JSON.stringify(c),started,now,s.id,s.version)];
+ if(state==='active'){
+  const target=['question','offer'].includes(c.stage)?c.current?.target:c.stage==='done'?c.seats[(turn+1)%c.seats.length]:c.current?.spinner;
+  if(target&&target!==user)commands.push(stmt(e,"INSERT INTO cd_notifications(id,user_id,actor,kind,message,created_at,context) VALUES(?,?,?,'play-turn','É sua vez na partida.',?,?) ON CONFLICT(id) DO NOTHING",'turn:'+s.id+':'+(s.version+1)+':'+target,target,user,now,'game:'+s.id));
+ }
  if(c.current?.target)commands.push(stmt(e,'INSERT INTO cd_truth_rounds(session_id,round,payload,updated_at) VALUES(?,?,?,?) ON CONFLICT(session_id,round) DO UPDATE SET payload=excluded.payload,updated_at=excluded.updated_at',s.id,c.current.number,JSON.stringify({...c.current,stage:c.stage}),now));
  if(reward){const day=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Campo_Grande',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
   // Points follow a completed action, never a refresh. All awards share the 60 XP/day multiplayer cap.
