@@ -39,9 +39,10 @@ async function profile(e:Env,viewer:string,id:string){
  const p=await one(e,'SELECT p.name,s.*,COALESCE((SELECT SUM(amount) FROM cd_xp WHERE user_id=s.user_id),0) AS xp FROM cd_social s JOIN cd_profiles p ON p.user_id=s.user_id WHERE s.user_id=?',id);
  if(!p)return null;const rel=viewer===id?null:await relation(e,viewer,id);
  const couple=await activePair(e,id),coupleName=couple?(await rows(e,'SELECT name FROM cd_profiles WHERE user_id IN (?,?) ORDER BY user_id',...couple.people)).map(p=>p.name).join(' e '):'';
+ const relationship=viewer===id?'self':couple?.people.includes(viewer)?'partner':rel?.status==='accepted'?'friends':rel?rel.requester===viewer?'sent':'received':'none';
  const visible=viewer===id||p.visibility!=='private'&&rel?.status==='accepted';
- if(!visible)return {id,name:p.name,coupleName,bio:p.bio,limited:true,relationship:rel?.status==='accepted'?'friends':rel?rel.requester===viewer?'sent':'received':'none'};
- return {id,name:p.name,username:p.username,bio:p.bio,photo:p.photo,visibility:p.visibility,showCouple:!!p.show_couple,code:p.code,xp:p.xp,level:1+Math.floor(p.xp/100),achievements:p.xp>=10?['Primeiros passos']:[],relationship:viewer===id?'self':rel?.status==='accepted'?'friends':rel?rel.requester===viewer?'sent':'received':'none'};
+ if(!visible)return {id,name:p.name,coupleName,bio:p.bio,limited:true,relationship};
+ return {id,name:p.name,username:p.username,bio:p.bio,photo:p.photo,visibility:p.visibility,showCouple:!!p.show_couple,code:p.code,xp:p.xp,level:1+Math.floor(p.xp/100),achievements:p.xp>=10?['Primeiros passos']:[],relationship};
 }
 function photo(value:any){if(value==='')return '';if(typeof value!=='string'||value.length>180000||!/^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/=]+$/.test(value))fail('Use uma foto JPEG recortada de até 130 KB.');return value;}
 async function canPost(e:Env,viewer:string,id:string){const post=await one(e,'SELECT * FROM cd_posts WHERE id=?',id);if(!post)return null;const p=await profile(e,viewer,post.user_id);return p&&!p.limited&&(viewer===post.user_id||(await relation(e,viewer,post.user_id))?.status==='accepted')?{...post,author:p}:null;}
@@ -99,6 +100,7 @@ export async function socialRoute(req:Request,e:Env,u:User){
   const result=await stmt(e,`UPDATE cd_friends SET ${column}=? WHERE low=? AND high=? AND status='accepted'`,b.favorite?1:0,f.low,f.high).run();
   if(!result.meta.changes)fail('A amizade mudou. Atualize a lista.',409);return {ok:true};
  }
+ if(['request','accept'].includes(b.action)&&(await activePair(e,u.id))?.people.includes(String(b.target)))fail('Vocês já são um casal vinculado. Não é necessário adicionar seu par como amigo.',409);
  if(b.action==='request'){await requirePair(e,u.id);if(await activePair(e,String(b.target)))b.action='couple-request';}
  if(['request','accept','decline','remove','block','unblock'].includes(b.action)){
   const target=String(b.target||'');if(target===u.id||!await one(e,'SELECT 1 FROM cd_social WHERE user_id=?',target))fail('Perfil inválido.');const [low,high]=pair(u.id,target);

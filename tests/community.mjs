@@ -35,6 +35,16 @@ for (const [a, b] of [['a', 'b'], ['c', 'd']]) {
     await ok('account', b, { action: 'join', code: invite.code });
 }
 const social = (who, b) => ok('social', who, b);
+// Current partners must never be offered or accepted as a new friendship.
+for(const [viewer,partner] of [['a','b'],['b','a']]){
+    assert.equal((await ok('social?action=profile&id='+partner,viewer)).profile.relationship,'partner');
+    assert.equal((await ok('social?action=discover',viewer)).items.find(p=>p.id===partner).relationship,'partner');
+    assert.equal((await call('social',viewer,{action:'request',target:partner})).status,409);
+    assert.equal((await call('social',viewer,{action:'accept',target:partner})).status,409);
+}
+assert.equal(db.prepare('SELECT COUNT(*) AS n FROM cd_friends').get().n,0);
+assert.equal(db.prepare('SELECT COUNT(*) AS n FROM cd_couple_friends').get().n,0);
+
 const profileUpdate={action:'profile',name:'Anfitrião',username:'anfitriao',bio:'Bio pública',photo:'data:image/jpeg;base64,/9j/2Q==',visibility:'public',showCouple:true};
 await social('a', {...profileUpdate,sex:'male'});
 assert.equal((await social('a')).me.sex,'male');
@@ -75,6 +85,9 @@ const cf = (await ok('social', 'a')).coupleRequests[0];
 for (const p of ['b', 'c', 'd'])
     await social(p, { action: 'couple-approve', id: cf.id });
 assert.equal((await ok('social', 'a')).coupleRequests[0].accepted, true);
+// Partner identity takes precedence even over legacy friendship rows.
+assert.equal((await ok('social?action=profile&id=b','a')).profile.relationship,'partner');
+assert.equal((await ok('social?action=discover','a')).items.find(p=>p.id==='b').relationship,'partner');
 // A verified referral becomes friends with both partners, only the issuer earns XP.
 const { prepareReferral, bindReferral } = await import(moduleUrl('social-service'));
 const code = (await ok('social', 'a')).me.code;
