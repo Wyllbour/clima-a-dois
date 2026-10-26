@@ -1,0 +1,128 @@
+type Env={DB?:D1Database};
+type User={id:string;email:string;user_metadata?:{name?:string}};
+export class SocialError extends Error {constructor(public status:number,message:string){super(message)}}
+function fail(message:string,status=400):never {throw new SocialError(status,message)}
+const stmt=(e:Env,q:string,...v:any[])=>e.DB!.prepare(q).bind(...v);
+const rows=async(e:Env,q:string,...v:any[]):Promise<any[]> =>(await stmt(e,q,...v).all()).results;
+const one=async(e:Env,q:string,...v:any[]) =>(await rows(e,q,...v))[0];
+export async function emailHash(email:string){let [name,host]=email.trim().toLowerCase().split('@');if(host==='googlemail.com')host='gmail.com';if(host==='gmail.com')name=name.split('+')[0].replaceAll('.','');const b=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(name+'@'+host));return Array.from(new Uint8Array(b),v=>v.toString(16).padStart(2,'0')).join('');}
+const pair=(a:string,b:string)=>[a,b].sort();
+const blocked=async(e:Env,a:string,b:string)=>!!await one(e,'SELECT 1 FROM cd_blocks WHERE (user_id=? AND target=?) OR (user_id=? AND target=?)',a,b,b,a);
+const relation=async(e:Env,a:string,b:string)=>one(e,'SELECT * FROM cd_friends WHERE low=? AND high=?',...pair(a,b));
+async function notification(e:Env,id:string,user:string,actor:string,kind:string,message:string){if((await one(e,'SELECT notifications FROM cd_game_preferences WHERE user_id=?',user))?.notifications===0)return;await stmt(e,'INSERT INTO cd_notifications(id,user_id,actor,kind,message,created_at) VALUES(?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING',id,user,actor,kind,message,Date.now()).run();}
+export async function referralInfo(e:Env,code:unknown){if(typeof code!=='string'||!/^CLIMA-[A-Z0-9]{8}$/.test(code.toUpperCase()))fail('Código de indicação inválido.');const p=await one(e,'SELECT s.user_id,p.name FROM cd_social s JOIN cd_profiles p ON p.user_id=s.user_id WHERE s.code=? AND NOT EXISTS(SELECT 1 FROM cd_deleted_accounts d WHERE d.user_id=s.user_id)',String(code).toUpperCase());if(!p)fail('Código de indicação inválido.');return p;}
+export async function prepareReferral(e:Env,email:string,code:unknown){const inviter=await referralInfo(e,code),hash=await emailHash(email);if(await one(e,'SELECT 1 FROM cd_social WHERE email_hash=?',hash))fail('Esta conta já existe. Use Entrar.');return {inviter:inviter.user_id,hash};}
+export async function bindReferral(e:Env,ref:{inviter:string;hash:string},id:string){if(!id||id===ref.inviter)fail('Indicação inválida.');await stmt(e,'INSERT INTO cd_referral_pending(email_hash,invitee,inviter,created_at) VALUES(?,?,?,?) ON CONFLICT(email_hash) DO NOTHING',ref.hash,id,ref.inviter,Date.now()).run();const pending=await one(e,'SELECT * FROM cd_referral_pending WHERE email_hash=?',ref.hash);if(pending.invitee!==id)fail('Há um cadastro pendente para este e-mail. Entre ou recupere sua conta.');}
+export async function admission(e:Env,u:User){if(await one(e,'SELECT 1 FROM cd_profiles WHERE user_id=?',u.id))return;const pending=await one(e,'SELECT 1 FROM cd_referral_pending WHERE invitee=? AND email_hash=?',u.id,await emailHash(u.email));if(!pending)fail('Para acessar, crie sua conta com um código de indicação válido.',403);}
+export async function ensureSocial(e:Env,u:User){
+ const hash=await emailHash(u.email),now=Date.now();
+ const id=crypto.randomUUID().replaceAll('-','');
+ await stmt(e,'INSERT INTO cd_social(user_id,username,code,email_hash,created_at) VALUES(?,?,?,?,?) ON CONFLICT(user_id) DO NOTHING',u.id,'pessoa_'+id.slice(0,12),'CLIMA-'+id.slice(0,8).toUpperCase(),hash,now).run();
+ const ref=await one(e,'SELECT * FROM cd_referral_pending WHERE invitee=? AND email_hash=?',u.id,hash);
+ if(!ref||ref.inviter===u.id)return;
+ const [low,high]=pair(u.id,ref.inviter);
+ await e.DB!.batch([
+  stmt(e,'INSERT INTO cd_referrals(invitee,inviter,email_hash,created_at) VALUES(?,?,?,?) ON CONFLICT DO NOTHING',u.id,ref.inviter,hash,now),
+  stmt(e,"INSERT INTO cd_xp(id,user_id,amount,reason,created_at) SELECT ?,inviter,10,'referral',? FROM cd_referrals WHERE invitee=? ON CONFLICT(id) DO NOTHING",'referral:'+u.id,now,u.id),
+  stmt(e,"INSERT INTO cd_friends(low,high,requester,status,source,created_at) SELECT ?,?,?,'accepted','referral',? WHERE EXISTS(SELECT 1 FROM cd_referrals WHERE invitee=? AND inviter=?) AND NOT EXISTS(SELECT 1 FROM cd_blocks WHERE (user_id=? AND target=?) OR (user_id=? AND target=?)) ON CONFLICT DO NOTHING",low,high,ref.inviter,now,u.id,ref.inviter,low,high,high,low),
+  stmt(e,"INSERT INTO cd_notifications(id,user_id,actor,kind,message,created_at) SELECT ?,inviter,invitee,'referral','Um novo amigo entrou pelo seu convite.',? FROM cd_referrals WHERE invitee=? ON CONFLICT(id) DO NOTHING",'referral:'+u.id,now,u.id),
+  stmt(e,"INSERT INTO cd_notifications(id,user_id,actor,kind,message,created_at) SELECT ?,inviter,invitee,'xp','Você ganhou +10 XP! Um novo amigo entrou no Clima a Dois pelo seu convite.',? FROM cd_referrals WHERE invitee=? ON CONFLICT(id) DO NOTHING",'xp:'+u.id,now,u.id),
+  stmt(e,'DELETE FROM cd_referral_pending WHERE invitee=?',u.id)
+ ]);
+}
+async function profile(e:Env,viewer:string,id:string){
+ if(await blocked(e,viewer,id))return null;
+ const p=await one(e,'SELECT p.name,s.*,COALESCE((SELECT SUM(amount) FROM cd_xp WHERE user_id=s.user_id),0) AS xp FROM cd_social s JOIN cd_profiles p ON p.user_id=s.user_id WHERE s.user_id=?',id);
+ if(!p)return null;const rel=viewer===id?null:await relation(e,viewer,id);
+ const visible=viewer===id||p.visibility==='public'||p.visibility==='friends'&&rel?.status==='accepted';
+ if(!visible)return {id,name:p.name,username:p.username,limited:true,relationship:rel?.status==='accepted'?'friends':rel?rel.requester===viewer?'sent':'received':'none'};
+ return {id,name:p.name,username:p.username,bio:p.bio,photo:p.photo,visibility:p.visibility,showCouple:!!p.show_couple,code:p.code,xp:p.xp,level:1+Math.floor(p.xp/100),achievements:p.xp>=10?['Primeiros passos']:[],relationship:viewer===id?'self':rel?.status==='accepted'?'friends':rel?rel.requester===viewer?'sent':'received':'none'};
+}
+function photo(value:any){if(value==='')return '';if(typeof value!=='string'||value.length>180000||!/^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/=]+$/.test(value))fail('Use uma foto JPEG recortada de até 130 KB.');return value;}
+async function canPost(e:Env,viewer:string,id:string){const post=await one(e,'SELECT * FROM cd_posts WHERE id=?',id);if(!post)return null;const p=await profile(e,viewer,post.user_id);return p&&!p.limited&&(viewer===post.user_id||(await relation(e,viewer,post.user_id))?.status==='accepted')?{...post,author:p}:null;}
+async function feed(e:Env,u:string,offset:number,author?:string){
+ const candidates=await rows(e,"SELECT t.id FROM cd_posts t JOIN cd_social s ON s.user_id=t.user_id WHERE (?='' OR t.user_id=?) AND (t.user_id=? OR (s.visibility IN ('public','friends') AND EXISTS(SELECT 1 FROM cd_friends f WHERE f.status='accepted' AND ((f.low=? AND f.high=t.user_id) OR (f.high=? AND f.low=t.user_id))))) AND NOT EXISTS(SELECT 1 FROM cd_blocks b WHERE (b.user_id=? AND b.target=t.user_id) OR (b.target=? AND b.user_id=t.user_id)) ORDER BY t.created_at DESC,t.id DESC LIMIT 21 OFFSET ?",author||'',author||'',u,u,u,u,u,offset);
+ const result=[];for(const c of candidates.slice(0,20)){const post=await canPost(e,u,c.id);if(!post)continue;post.likes=(await one(e,'SELECT COUNT(*) AS n FROM cd_likes l WHERE post_id=? AND NOT EXISTS(SELECT 1 FROM cd_blocks b WHERE (b.user_id=? AND b.target=l.user_id) OR (b.target=? AND b.user_id=l.user_id))',c.id,u,u)).n;post.liked=!!await one(e,'SELECT 1 FROM cd_likes WHERE post_id=? AND user_id=?',c.id,u);post.comments=[];for(const comment of await rows(e,'SELECT * FROM cd_comments WHERE post_id=? ORDER BY created_at DESC LIMIT 30',c.id)){const p=await profile(e,u,comment.user_id);if(p&&!p.limited)post.comments.push({...comment,author:p});}result.push(post);}return {items:result,more:candidates.length>20};
+}
+async function coupleRequests(e:Env,u:string){const member=await one(e,'SELECT couple_id FROM cd_members WHERE user_id=?',u);if(!member)return [];const requests=await rows(e,'SELECT * FROM cd_couple_friends WHERE pair_a=? OR pair_b=?',member.couple_id,member.couple_id);const result=[];for(const r of requests){const current=(await rows(e,'SELECT user_id FROM cd_members WHERE couple_id IN (?,?) ORDER BY user_id',r.pair_a,r.pair_b)).map(x=>x.user_id);if(current.length!==4||JSON.stringify(current)!==r.members)continue;const members=[];let denied=false;for(const id of current){if(await blocked(e,u,id)){denied=true;break;}const p=await profile(e,u,id);members.push({id,name:p?.name||'Pessoa',photo:p?.photo||''});}if(denied)continue;const approvals=(await rows(e,'SELECT user_id FROM cd_couple_approvals WHERE request_id=?',r.id)).map(x=>x.user_id);result.push({id:r.id,members,approved:approvals.includes(u),count:approvals.length,accepted:approvals.length===4});}return result;}
+export async function socialRoute(req:Request,e:Env,u:User){
+ await ensureSocial(e,u);const url=new URL(req.url),action=url.searchParams.get('action')||'home';const offset=Math.min(10000,Math.max(0,parseInt(url.searchParams.get('offset')||'0')||0));
+ if(req.method==='GET'){
+  if(action==='couple-ranking'){
+   const monthly=url.searchParams.get('period')==='month',start=monthly?Date.parse(gameMonthStart()):0;
+   const m=await one(e,'SELECT couple_id FROM cd_members WHERE user_id=?',u.id),ids=new Set<string>();if(m)ids.add(m.couple_id);
+   for(const r of await coupleRequests(e,u.id))if(r.accepted){const item=await one(e,'SELECT pair_a,pair_b FROM cd_couple_friends WHERE id=?',r.id);ids.add(item.pair_a);ids.add(item.pair_b);}
+   const items=[];for(const id of ids){const people=await rows(e,'SELECT user_id FROM cd_members WHERE couple_id=?',id);if(people.length!==2)continue;const profiles=await Promise.all(people.map(p=>profile(e,u.id,p.user_id)));if(profiles.some(p=>!p||p.limited))continue;const xp=(await one(e,'SELECT COALESCE(SUM(amount),0) AS n FROM cd_couple_xp WHERE couple_id=? AND created_at>=?',id,start)).n,total=(await one(e,'SELECT COALESCE(SUM(amount),0) AS n FROM cd_couple_xp WHERE couple_id=?',id)).n;items.push({id,name:profiles.map(p=>p!.name).join(' e '),members:profiles,xp,total,level:1+Math.floor(Math.max(0,total)/100)});}items.sort((a,b)=>b.xp-a.xp||a.name.localeCompare(b.name));return {items:items.slice(offset,offset+20),more:items.length>offset+20};
+  }
+  if(action==='search'||action==='ranking'||action==='discover'){
+   const query=(url.searchParams.get('q')||'').trim().replace(/^@/,'').toLowerCase().slice(0,60);if(action==='search'&&query.length<2)return {items:[],more:false};
+   const periodStart=action==='ranking'&&url.searchParams.get('period')==='month'?Date.parse(gameMonthStart()):0;
+   const filter=url.searchParams.get('filter');
+   const discoveryWhere=action==='discover'?` AND s.user_id<>? ${filter==='friends'?"AND EXISTS(SELECT 1 FROM cd_friends df WHERE df.status='accepted' AND ((df.low=? AND df.high=s.user_id) OR (df.high=? AND df.low=s.user_id)))":''}`:'';
+   const discoveryArgs=action==='discover'?[u.id,...(filter==='friends'?[u.id,u.id]:[])]:[];
+   const list=await rows(e,`SELECT s.user_id,COALESCE((SELECT SUM(amount) FROM cd_xp WHERE user_id=s.user_id AND created_at>=${periodStart}),0) AS xp FROM cd_social s JOIN cd_profiles p ON p.user_id=s.user_id WHERE (s.visibility='public' OR s.user_id=? OR (s.visibility='friends' AND EXISTS(SELECT 1 FROM cd_friends f WHERE f.status='accepted' AND ((f.low=? AND f.high=s.user_id) OR (f.high=? AND f.low=s.user_id))))) AND NOT EXISTS(SELECT 1 FROM cd_blocks b WHERE (b.user_id=? AND b.target=s.user_id) OR (b.target=? AND b.user_id=s.user_id)) AND (${action==='ranking'?1:0}=0 OR s.user_id=? OR EXISTS(SELECT 1 FROM cd_friends rf WHERE rf.status='accepted' AND ((rf.low=? AND rf.high=s.user_id) OR (rf.high=? AND rf.low=s.user_id)))) AND (?='' OR instr(lower(p.name),?)>0 OR s.username LIKE ? ESCAPE '\\' OR lower(s.code)=?) ${discoveryWhere} ORDER BY ${action==='ranking'?'xp DESC,':action==='discover'&&filter==='new'?'s.created_at DESC,':''}s.username LIMIT 21 OFFSET ?`,u.id,u.id,u.id,u.id,u.id,u.id,u.id,u.id,query,query,query.replace(/[\\%_]/g,'\\$&')+'%',query,...discoveryArgs,offset);
+   return {items:await Promise.all(list.slice(0,20).map(async p=>({...await profile(e,u.id,p.user_id),rankingXp:p.xp}))),more:list.length>20};
+  }
+  if(action==='profile'){const id=url.searchParams.get('id')||u.id,p=await profile(e,u.id,id);if(!p)fail('Perfil indisponível.',404);let couple=null;if(!p.limited&&p.showCouple){const pair=await one(e,'SELECT couple_id FROM cd_members WHERE user_id=?',id);if(pair){const partner=await one(e,'SELECT user_id FROM cd_members WHERE couple_id=? AND user_id<>?',pair.couple_id,id);if(partner){const pp=await profile(e,u.id,partner.user_id);if(pp&&!pp.limited&&pp.showCouple)couple={partner:pp,photo:(await one(e,'SELECT photo FROM cd_couple_social WHERE couple_id=?',pair.couple_id))?.photo||''};}}}return {profile:p,couple,posts:p.limited?{items:[],more:false}:await feed(e,u.id,offset,id)};}
+  if(action==='feed')return feed(e,u.id,offset);
+  if(action==='home'){
+   const me=await profile(e,u.id,u.id),links=await rows(e,'SELECT * FROM cd_friends WHERE low=? OR high=? ORDER BY created_at DESC LIMIT 200',u.id,u.id),friends=[];
+   for(const f of links){const p=await profile(e,u.id,f.low===u.id?f.high:f.low);if(p)friends.push({...p,source:f.source});}
+   const rewards=await rows(e,'SELECT * FROM cd_xp WHERE user_id=? ORDER BY created_at DESC LIMIT 100',u.id),refs=await rows(e,'SELECT * FROM cd_referrals WHERE inviter=? ORDER BY created_at DESC LIMIT 100',u.id);
+   const referrals=[];for(const r of refs){const p=await profile(e,u.id,r.invitee),friend=await relation(e,u.id,r.invitee);referrals.push({createdAt:r.created_at,name:friend?.status==='accepted'&&p&&!p.limited?p.name:'Cadastro válido',xp:10});}
+   const count=(await one(e,'SELECT COUNT(*) AS n FROM cd_referrals WHERE inviter=?',u.id)).n;
+   const notices=await rows(e,'SELECT id,kind,message,read,created_at FROM cd_notifications n WHERE user_id=? AND NOT EXISTS(SELECT 1 FROM cd_blocks b WHERE (b.user_id=? AND b.target=n.actor) OR (b.target=? AND b.user_id=n.actor)) ORDER BY created_at DESC LIMIT 100',u.id,u.id,u.id);
+   const member=await one(e,'SELECT couple_id FROM cd_members WHERE user_id=?',u.id);let couplePhoto=null;if(member)couplePhoto=await one(e,'SELECT * FROM cd_couple_social WHERE couple_id=?',member.couple_id);
+   return {me,friends,rewards,referrals,referralCount:count,referralXp:(await one(e,"SELECT COALESCE(SUM(amount),0) AS n FROM cd_xp WHERE user_id=? AND reason='referral'",u.id)).n,notifications:notices,notificationsEnabled:(await one(e,'SELECT notifications FROM cd_game_preferences WHERE user_id=?',u.id))?.notifications!==0,blocks:await rows(e,'SELECT b.target AS id,COALESCE(p.name,\'Perfil encerrado\') AS name FROM cd_blocks b LEFT JOIN cd_profiles p ON p.user_id=b.target WHERE b.user_id=?',u.id),coupleRequests:await coupleRequests(e,u.id),couplePhoto};
+  }
+  fail('Ação inválida.');
+ }
+ if(req.headers.get('origin')!==url.origin)fail('Reabra o aplicativo.',403);const raw=await req.text();if(raw.length>200000)fail('Arquivo muito grande.',413);let b:any;try{b=JSON.parse(raw)}catch{fail('Dados inválidos.')}
+ const rate=await one(e,'INSERT INTO cd_rate_limits(key,hits,expires_at) VALUES(?,1,?) ON CONFLICT(key) DO UPDATE SET hits=hits+1 RETURNING hits','social:'+u.id+':'+Math.floor(Date.now()/60000),Date.now()+120000);if(rate.hits>60)fail('Aguarde um minuto antes de continuar.',429);
+ if(b.action==='profile'){
+  const username=String(b.username||'').trim().toLowerCase().replace(/^@/,'');if(!/^[a-z0-9_]{3,24}$/.test(username))fail('Use de 3 a 24 letras, números ou _ no nome de usuário.');if(typeof b.name!=='string'||!b.name.trim()||b.name.length>60||typeof b.bio!=='string'||b.bio.length>180||!['public','friends','private'].includes(b.visibility))fail('Confira os campos do perfil.');
+  const taken=await one(e,'SELECT user_id FROM cd_social WHERE username=?',username);if(taken&&taken.user_id!==u.id)fail('Este nome de usuário já está em uso.',409);
+  try{await e.DB!.batch([stmt(e,'UPDATE cd_social SET username=?,bio=?,photo=?,visibility=?,show_couple=? WHERE user_id=?',username,b.bio,photo(b.photo),b.visibility,b.showCouple?1:0,u.id),stmt(e,'UPDATE cd_profiles SET name=? WHERE user_id=?',b.name.trim(),u.id)]);}catch(error){if(error instanceof SocialError)throw error;fail('Não foi possível salvar. O nome de usuário pode já estar em uso.',409);}return {ok:true};
+ }
+ if(b.action==='read'){await stmt(e,'UPDATE cd_notifications SET read=1 WHERE user_id=?',u.id).run();return {ok:true};}
+ if(['request','accept','decline','remove','block','unblock'].includes(b.action)){
+  const target=String(b.target||'');if(target===u.id||!await one(e,'SELECT 1 FROM cd_social WHERE user_id=?',target))fail('Perfil inválido.');const [low,high]=pair(u.id,target);
+  if(b.action==='unblock'){await stmt(e,'DELETE FROM cd_blocks WHERE user_id=? AND target=?',u.id,target).run();return {ok:true};}
+  if(b.action==='block'){await e.DB!.batch([stmt(e,'INSERT INTO cd_blocks(user_id,target) VALUES(?,?) ON CONFLICT DO NOTHING',u.id,target),stmt(e,'DELETE FROM cd_friends WHERE low=? AND high=?',low,high)]);for(const r of await rows(e,'SELECT id,members FROM cd_couple_friends'))if(JSON.parse(r.members).includes(u.id)&&JSON.parse(r.members).includes(target))await stmt(e,'DELETE FROM cd_couple_friends WHERE id=?',r.id).run();return {ok:true};}
+  if(await blocked(e,u.id,target))fail('Perfil indisponível.',403);
+  const f=await relation(e,u.id,target);
+  if(b.action==='request'){if(f)return {ok:true};await stmt(e,"INSERT INTO cd_friends(low,high,requester,status,source,created_at) VALUES(?,?,?,'pending','manual',?) ON CONFLICT DO NOTHING",low,high,u.id,Date.now()).run();await notification(e,crypto.randomUUID(),target,u.id,'friend-request','Você recebeu uma solicitação de amizade.');}
+  if(b.action==='accept'){if(!f||f.status!=='pending'||f.requester===u.id)fail('Solicitação indisponível.');const result=await stmt(e,"UPDATE cd_friends SET status='accepted' WHERE low=? AND high=? AND status='pending' AND requester<>?",low,high,u.id).run();if(result.meta.changes)await notification(e,crypto.randomUUID(),target,u.id,'friend-accepted','Sua solicitação de amizade foi aceita.');}
+  if(b.action==='decline'||b.action==='remove')await stmt(e,'DELETE FROM cd_friends WHERE low=? AND high=?',low,high).run();return {ok:true};
+ }
+ if(b.action==='post'){if(typeof b.text!=='string'||!b.text.trim()||b.text.length>1000)fail('Escreva até 1000 caracteres.');await stmt(e,'INSERT INTO cd_posts VALUES(?,?,?,?)',crypto.randomUUID(),u.id,b.text.trim(),Date.now()).run();return {ok:true};}
+ if(['comment','like','delete-post'].includes(b.action)){
+  const post=await canPost(e,u.id,String(b.postId));if(!post)fail('Publicação indisponível.',403);
+  if(b.action==='delete-post'){if(post.user_id!==u.id)fail('Sem permissão.',403);await e.DB!.batch([stmt(e,'DELETE FROM cd_comments WHERE post_id=?',post.id),stmt(e,'DELETE FROM cd_likes WHERE post_id=?',post.id),stmt(e,'DELETE FROM cd_posts WHERE id=?',post.id)]);}
+  if(b.action==='comment'){if(typeof b.text!=='string'||!b.text.trim()||b.text.length>500)fail('Escreva até 500 caracteres.');await stmt(e,'INSERT INTO cd_comments VALUES(?,?,?,?,?)',crypto.randomUUID(),post.id,u.id,b.text.trim(),Date.now()).run();}
+  if(b.action==='like'){if(b.liked)await stmt(e,'INSERT INTO cd_likes VALUES(?,?) ON CONFLICT DO NOTHING',post.id,u.id).run();else await stmt(e,'DELETE FROM cd_likes WHERE post_id=? AND user_id=?',post.id,u.id).run();}return {ok:true};
+ }
+ if(b.action==='couple-photo'||b.action==='approve-photo'){
+  const m=await one(e,'SELECT couple_id FROM cd_members WHERE user_id=?',u.id);if(!m)fail('Vincule seu par primeiro.');const members=await rows(e,'SELECT user_id FROM cd_members WHERE couple_id=?',m.couple_id);if(members.length!==2)fail('Vincule seu par primeiro.');
+  if(b.action==='couple-photo'){await stmt(e,"INSERT INTO cd_couple_social(couple_id,proposal,proposer,revision) VALUES(?,?,?,?) ON CONFLICT(couple_id) DO UPDATE SET proposal=excluded.proposal,proposer=excluded.proposer,revision=excluded.revision",m.couple_id,photo(b.photo),u.id,crypto.randomUUID()).run();await notification(e,crypto.randomUUID(),members.find(x=>x.user_id!==u.id).user_id,u.id,'couple-photo','Seu par propôs uma nova foto do casal. Confira no Cantinho.');}
+  else{const result=await stmt(e,"UPDATE cd_couple_social SET photo=proposal,proposal='',proposer='',revision=? WHERE couple_id=? AND proposer<>? AND proposer<>'' AND revision=? AND EXISTS(SELECT 1 FROM cd_members WHERE user_id=proposer AND couple_id=?)",crypto.randomUUID(),m.couple_id,u.id,b.revision,m.couple_id).run();if(!result.meta.changes)fail('A proposta mudou. Atualize antes de aprovar.',409);}return {ok:true};
+ }
+ if(b.action==='couple-request'){
+  if((await relation(e,u.id,String(b.target)))?.status!=='accepted'||await blocked(e,u.id,b.target))fail('Adicione esta pessoa como amiga primeiro.');const mine=await one(e,'SELECT couple_id FROM cd_members WHERE user_id=?',u.id),other=await one(e,'SELECT couple_id FROM cd_members WHERE user_id=?',b.target);if(!mine||!other||mine.couple_id===other.couple_id)fail('É necessário ter dois casais vinculados.');const [a,c]=pair(mine.couple_id,other.couple_id);const members=(await rows(e,'SELECT user_id FROM cd_members WHERE couple_id IN (?,?) ORDER BY user_id',a,c)).map(x=>x.user_id);if(members.length!==4)fail('Os dois casais precisam estar completos.');for(const x of members)for(const y of members)if(await blocked(e,x,y))fail('Não é possível criar esta amizade.');
+  const id=crypto.randomUUID();await stmt(e,'INSERT INTO cd_couple_friends VALUES(?,?,?,?,?) ON CONFLICT(pair_a,pair_b) DO NOTHING',id,a,c,JSON.stringify(members),Date.now()).run();const r=await one(e,'SELECT id FROM cd_couple_friends WHERE pair_a=? AND pair_b=?',a,c);await stmt(e,'INSERT INTO cd_couple_approvals VALUES(?,?) ON CONFLICT DO NOTHING',r.id,u.id).run();for(const x of members.filter(x=>x!==u.id))await notification(e,'couple:'+r.id+':'+x,x,u.id,'couple-request','Você recebeu um convite de amizade entre casais. Todos precisam autorizar.');return {ok:true};
+ }
+ if(b.action==='couple-approve'||b.action==='couple-decline'){const r=(await coupleRequests(e,u.id)).find(x=>x.id===b.id);if(!r)fail('Convite indisponível.',403);if(b.action==='couple-approve')await stmt(e,'INSERT INTO cd_couple_approvals VALUES(?,?) ON CONFLICT DO NOTHING',r.id,u.id).run();else await e.DB!.batch([stmt(e,'DELETE FROM cd_couple_approvals WHERE request_id=?',r.id),stmt(e,'DELETE FROM cd_couple_friends WHERE id=?',r.id)]);return {ok:true};}
+ fail('Ação inválida.');
+}
+export async function deleteSocial(e:Env,id:string){await e.DB!.batch([
+stmt(e,"DELETE FROM cd_activity_approvals WHERE activity_id IN (SELECT id FROM cd_activities WHERE creator=? OR EXISTS(SELECT 1 FROM json_each(participants) WHERE value=?))",id,id),
+stmt(e,"DELETE FROM cd_experience_marks WHERE user_id=?",id),
+stmt(e,"UPDATE cd_experiences SET title='Experiência removida',description='' WHERE id IN (SELECT experience_id FROM cd_activities WHERE creator=? OR EXISTS(SELECT 1 FROM json_each(participants) WHERE value=?)) AND couple_id IS NOT NULL",id,id),
+stmt(e,"DELETE FROM cd_activities WHERE creator=? OR EXISTS(SELECT 1 FROM json_each(participants) WHERE value=?)",id,id),
+stmt(e,'DELETE FROM cd_game_preferences WHERE user_id=?',id),
+stmt(e,'DELETE FROM cd_xp WHERE user_id=?',id),
+stmt(e,'DELETE FROM cd_couple_approvals WHERE user_id=?',id),
+stmt(e,'DELETE FROM cd_couple_friends WHERE EXISTS(SELECT 1 FROM json_each(members) WHERE value=?)',id),stmt(e,'DELETE FROM cd_comments WHERE user_id=? OR post_id IN(SELECT id FROM cd_posts WHERE user_id=?)',id,id),stmt(e,'DELETE FROM cd_likes WHERE user_id=? OR post_id IN(SELECT id FROM cd_posts WHERE user_id=?)',id,id),stmt(e,'DELETE FROM cd_posts WHERE user_id=?',id),stmt(e,'DELETE FROM cd_friends WHERE low=? OR high=?',id,id),stmt(e,'DELETE FROM cd_blocks WHERE user_id=? OR target=?',id,id),stmt(e,'DELETE FROM cd_notifications WHERE user_id=?',id),stmt(e,'DELETE FROM cd_social WHERE user_id=?',id),stmt(e,'DELETE FROM cd_referral_pending WHERE invitee=? OR inviter=?',id,id)]);}
+export {stmt,rows,one,blocked,relation,notification,coupleRequests,profile};
+
+function gameMonthStart(){const parts=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Campo_Grande',year:'numeric',month:'2-digit'}).formatToParts(new Date());return parts.find(x=>x.type==='year')!.value+'-'+parts.find(x=>x.type==='month')!.value+'-01T00:00:00-04:00';}
