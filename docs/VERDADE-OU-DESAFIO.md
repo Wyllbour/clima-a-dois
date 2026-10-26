@@ -14,7 +14,7 @@ Implementa o documento fornecido pelo usuário em Privado → Jogos Online → V
 
 ## Banco e XP
 
-Banco derivado do MD: 100 perguntas Leve, 100 Romântico, 100 Ousado e 101 +18. Foram acrescentadas uma pergunta romântica e três ousadas para completar as categorias. IDs são estáveis e as perguntas não se repetem na intensidade antes de esgotar o banco.
+Banco: 100 perguntas Leve, 100 Romântico, 100 Ousado e 201 +18. O banco inicial veio do MD, completado com uma pergunta romântica e três ousadas. A lista adicional de 100 perguntas +18 enviada pelo usuário foi acrescentada ao final, com correções de digitação, preservando os IDs anteriores. As perguntas não se repetem na intensidade antes de esgotar o banco.
 
 Resposta concluída concede +5 XP ao alvo; desafio confirmado por quem propôs concede +8. Participantes recebem +2 por rodada respondida ou cumprida, incluindo o alvo. Recusar proposta não gera XP nem retira pontos. Mantém o limite existente de 60 XP por pessoa/dia em jogos; não adiciona XP de casal opcional.
 
