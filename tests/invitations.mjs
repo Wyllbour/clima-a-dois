@@ -4,7 +4,7 @@ import {runInNewContext} from 'node:vm';
 import assert from 'node:assert/strict';
 import jsQR from 'jsqr';
 const require=createRequire(import.meta.url),vendor=readFileSync('public/vendor/qrcode-2.0.4.js','utf8');
-assert.equal(vendor,readFileSync(require.resolve('qrcode-generator'),'utf8'));
+assert.equal(vendor.replaceAll('\r\n','\n'),readFileSync(require.resolve('qrcode-generator'),'utf8').replaceAll('\r\n','\n'));
 const context={};runInNewContext(vendor,context);
 for(const url of ['https://clima-a-dois.wyllbour.workers.dev/cadastro?convite=CLIMA-ABCD1234','http://127.0.0.1:8789/cadastro?convite=CLIMA-1234ABCD']){
   const qr=context.qrcode(0,'M');qr.addData(url,'Byte');qr.make();
