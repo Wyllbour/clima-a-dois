@@ -25,7 +25,7 @@ async function authorizeDelivery(deliveryId){
 self.addEventListener('push',event=>event.waitUntil((async()=>{
  try{const input=event.data?.json(),n=await authorizeDelivery(input?.deliveryId);if(!n)return;
  const clients=await self.clients.matchAll({type:'window',includeUncontrolled:true}),visible=clients.filter(c=>c.visibilityState==='visible'&&c.focused);
- if(visible.length){visible[0].postMessage({type:'clima-push',...n});return;}
+ if(visible.length&&!n.systemTest){visible[0].postMessage({type:'clima-push',...n});return;}
  await self.registration.showNotification(n.title,{body:n.body,icon:'/icon-192.png?v=1',badge:'/icon-192.png?v=1',tag:n.tag,data:{deliveryId:n.deliveryId},renotify:false});
  }catch{/* No private fallback content or credentials are persisted. */}
 })()));

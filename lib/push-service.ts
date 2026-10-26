@@ -45,7 +45,7 @@ async function allowed(e:Env,n:Notice){const p=await preferences(e,n.user_id);re
 async function safePayload(e:Env,n:Notice){
  const categoryName=category(n),p=await preferences(e,n.user_id);let body=n.kind==='test'?'As notificações estão prontas neste aparelho.':categoryName==='conversations'?'Você recebeu uma nova mensagem.':categoryName==='xp'?'Você recebeu uma atualização de XP.':categoryName==='games'?'Há uma atualização para você no app.':'Você recebeu uma nova notificação.';
  if(n.kind==='message'&&p.preview){const m=n.context.startsWith('couple:')?await one(e,'SELECT body FROM cd_messages WHERE id=? AND couple_id=?',n.entity_id,n.context.slice(7)):await one(e,'SELECT body FROM cd_private_messages WHERE id=? AND chat_id=?',n.entity_id,n.context.slice(8));if(m)body=String(m.body).replace(/(?:https?:\/\/|data:|www\.)\S+/gi,'[link]').replace(/[\u0000-\u001f]/g,' ').slice(0,140);}
- return {title:'Clima a Dois',body,context:n.context,section:categoryName==='conversations'?'chat':categoryName==='games'?'intimacy':'settings',userId:n.user_id,eventId:n.id,kind:n.kind};
+ return {title:'Clima a Dois',body,context:n.context,section:categoryName==='conversations'?'chat':categoryName==='games'?'intimacy':'settings',userId:n.user_id,eventId:n.id,kind:n.kind,systemTest:n.kind==='test'};
 }
 async function deviceSession(req:Request,e:Env,user:string){const token=(req.headers.get('cookie')||'').split(';').map(x=>x.trim()).find(x=>x.startsWith('__Host-clima-access='))?.slice('__Host-clima-access='.length)||'';const session=await checkSession(req,e,user,token);if(session)return {id:session,cookies:[]};const c=await establishSession(req,e,user,token);return {id:await digest(c.split(';')[0].slice('__Host-clima-device='.length)),cookies:[c]};}
 export async function pushRoute(req:Request,e:Env,u:{id:string}){
@@ -106,10 +106,11 @@ export async function dispatchPush(e:Env,delay=0){
   let status='skipped';
   if(session&&d.expires_at>now&&n&&await allowed(e,n)){
    const newer=n.kind==='message'&&await one(e,'SELECT 1 FROM cd_notifications WHERE user_id=? AND context=? AND kind=\'message\' AND (created_at>? OR (created_at=? AND id>?))',n.user_id,n.context,n.created_at,n.created_at,n.id);
-   if(!newer){try{const s=await unprotect(e,d.encrypted),payload=await buildPushPayload({data:JSON.stringify({deliveryId:d.id}),options:{ttl:300,urgency:'normal',topic:(await digest(n.context||n.id)).slice(0,32)}},s,{subject:e.VAPID_SUBJECT,publicKey:e.VAPID_PUBLIC_KEY,privateKey:e.VAPID_PRIVATE_KEY});const result=await fetch(s.endpoint,{...payload,redirect:'error',signal:AbortSignal.timeout(10000)});
+   if(!newer){try{const s=await unprotect(e,d.encrypted),payload=await buildPushPayload({data:JSON.stringify({deliveryId:d.id}),options:{ttl:300,urgency:'normal',topic:(await digest(n.context||n.id)).slice(0,32)}},s,{subject:e.VAPID_SUBJECT,publicKey:e.VAPID_PUBLIC_KEY,privateKey:e.VAPID_PRIVATE_KEY});const result=await fetch(s.endpoint,{...payload,redirect:'manual',signal:AbortSignal.timeout(10000)});
     if(result.status===404||result.status===410)await q(e,'DELETE FROM cd_push_subscriptions WHERE id=?',d.subscription_id).run();
+    if(!result.ok)console.warn(JSON.stringify({event:'push.delivery_rejected',status:result.status}));
     status=result.status===201||result.status===202?'accepted':result.status===429||result.status>=500?'pending':'failed';
-   }catch{status='pending';}}
+   }catch(error){console.warn(JSON.stringify({event:'push.delivery_exception',type:error instanceof Error?error.name:'UnknownError'}));status='pending';}}
   }
   if(status==='pending'&&d.attempts>=2)status='failed';await q(e,'UPDATE cd_push_deliveries SET status=?,next_at=? WHERE id=?',status,now+Math.min(60000*2**d.attempts,240000),d.id).run();
  }
