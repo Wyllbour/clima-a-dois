@@ -1,9 +1,10 @@
+import {dispatchPush} from '../lib/push-service';
 import { handleApp, type AppEnv } from '../lib/couple-service';
 
 export type StagingEnv = AppEnv & { ASSETS: { fetch(request: Request): Promise<Response> } };
 const methods: Record<string, string[]> = {
   auth: ['POST'], account: ['GET', 'POST'], entries: ['GET', 'PATCH'],
-  chat: ['GET', 'POST'], social: ['GET', 'POST'], game: ['GET', 'POST'], community: ['GET', 'POST'],
+  chat: ['GET', 'POST'], social: ['GET', 'POST'], game: ['GET', 'POST'], community: ['GET', 'POST'], push: ['GET','POST'],
 };
 function json(body: unknown, status: number, extra: Record<string, string> = {}) {
   return new Response(JSON.stringify(body), { status, headers: {
@@ -11,7 +12,9 @@ function json(body: unknown, status: number, extra: Record<string, string> = {})
   } });
 }
 export default {
-  async scheduled(_controller: ScheduledController, env: StagingEnv): Promise<void> {
+  async scheduled(controller: ScheduledController, env: StagingEnv): Promise<void> {
+    await dispatchPush(env);
+    if(controller.cron!=='17 * * * *')return;
     if (!env.DB) return;
     await env.DB.batch([
       env.DB.prepare('DELETE FROM cd_partner_signups WHERE NOT EXISTS(SELECT 1 FROM cd_invites i WHERE i.code_hash=cd_partner_signups.invite_hash AND i.expires_at>?)').bind(Date.now()),
@@ -20,19 +23,21 @@ export default {
       env.DB.prepare("UPDATE cd_play_sessions SET state='expired',version=version+1 WHERE expires_at<=? AND state NOT IN('completed','cancelled','expired')").bind(Date.now()),
     ]);
   },
-  async fetch(request: Request, env: StagingEnv): Promise<Response> {
+  async fetch(request: Request, env: StagingEnv, ctx?:ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
     if (url.pathname.startsWith('/api/')) {
       const route = url.pathname.slice(5);
       if (!Object.hasOwn(methods, route)) return json({ error: 'Rota não encontrada.' }, 404);
       if (!methods[route].includes(request.method)) return json({ error: 'Método não permitido.' }, 405, { Allow: methods[route].join(', ') });
-      return handleApp(request, env, route as Parameters<typeof handleApp>[2]);
+      const response=await handleApp(request, env, route as Parameters<typeof handleApp>[2]);
+      if(response.ok&&request.method!=='GET'&&ctx)ctx.waitUntil(dispatchPush(env,2200));
+      return response;
     }
     if (url.pathname === '/healthz') {
       if (!env.DB || !env.SUPABASE_URL || !env.SUPABASE_PUBLISHABLE_KEY) return json({ status: 'configuration_required' }, 503);
       try {
-        await env.DB.prepare('SELECT couple_id FROM cd_referral_pending UNION ALL SELECT id FROM cd_play_sessions UNION ALL SELECT id FROM cd_stories LIMIT 1').all();
-        return json({ status: 'ready' }, 200);
+        await env.DB.prepare('SELECT couple_id FROM cd_referral_pending UNION ALL SELECT id FROM cd_play_sessions UNION ALL SELECT id FROM cd_stories UNION ALL SELECT id FROM cd_app_sessions UNION ALL SELECT id FROM cd_push_subscriptions LIMIT 1').all();
+        return json({ status: 'ready',push:env.VAPID_PUBLIC_KEY&&env.VAPID_PRIVATE_KEY&&env.PUSH_ENCRYPTION_KEY&&env.VAPID_SUBJECT?'configured':'configuration_required' }, 200);
       } catch { return json({ status: 'schema_required' }, 503); }
     }
     if (!['GET', 'HEAD'].includes(request.method)) return json({ error: 'Método não permitido.' }, 405, { Allow: 'GET, HEAD' });

@@ -60,7 +60,7 @@ function content(game: string, round: number, choice = 'truth', previous: any = 
 async function friend(e: Env, a: string, b: string) { return a !== b && (await relation(e, a, b))?.status === 'accepted' && !await blocked(e, a, b); }
 async function adult(e: Env, id: string) { if (!await one(e, 'SELECT 1 FROM cd_game_preferences WHERE user_id=?', id))
     fail('Confirme sua maioridade no Espaço +18.', 403); }
-async function room(e: Env, id: string, user: string) {
+export async function room(e: Env, id: string, user: string) {
     const s = await one(e, 'SELECT * FROM cd_play_sessions WHERE id=?', id);
     if (!s)
         fail('Sala indisponível.', 404);
@@ -221,7 +221,7 @@ async function storyMetadata(e:Env,user:string,s:any,own:boolean){
     }
     return {id:s.id,author:s.author,partner:s.partner,approved:!!s.approved,created_at:s.created_at,expires_at:s.expires_at,own,canApprove:!s.approved&&s.partner===user,seen:!!s.seen,authors};
 }
-async function privateChat(e: Env, id: string, u: string) { const c = await one(e, 'SELECT * FROM cd_private_chats WHERE id=?', id); if (!c)
+export async function privateChat(e: Env, id: string, u: string) { const c = await one(e, 'SELECT * FROM cd_private_chats WHERE id=?', id); if (!c)
     fail('Conversa indisponível.', 404); const people: string[] = JSON.parse(c.members); if (!people.includes(u))
     fail('Conversa privada.', 403); for (const p of people)
     for (const q of people)

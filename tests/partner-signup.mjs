@@ -13,7 +13,7 @@ async function host(id){users[id]={id,email:id+'@example.test',email_confirmed_a
 const signup=(id,code)=>call('auth',null,{action:'signup',name:'Pessoa de teste',email:id+'@example.test',password:'synthetic-password',referralCode:code,adult:true});
 const invite=await host('owner');
 const socialCode=(await ok('social','owner')).me.code;
-assert.equal((await call('auth',null,{action:'referral-info',code:socialCode})).status,403);
+assert.equal((await call('auth',null,{action:'referral-info',code:socialCode})).status,200);
 const info=await ok('auth',null,{action:'referral-info',code:invite.code});assert.equal(info.kind,'partner');
 const count=providerCalls.length;assert.equal((await signup('bad','INVALID')).status,400);assert.equal(providerCalls.length,count);
 unconfirmed=true;const registered=await signup('partner',invite.code);assert.equal(registered.status,200);assert.equal(registered.data.confirmation,true);assert.equal(registered.cookies,null);

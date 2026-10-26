@@ -4,7 +4,7 @@
   "main": "cloudflare/worker.ts",
   "compatibility_date": "2026-05-15",
   "workers_dev": true,
-  "triggers": { "crons": ["17 * * * *"] },
+  "triggers": { "crons": ["17 * * * *", "* * * * *"] },
   "assets": {
     "directory": "./public",
     "binding": "ASSETS",

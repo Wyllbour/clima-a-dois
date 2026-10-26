@@ -1,10 +1,12 @@
+import {checkSession,establishSession,revokeSession,SessionError,clearDeviceCookie} from './app-sessions';
+import {pushRoute,type PushEnv} from './push-service';
 import { gameRoute, dailyStatement, gameDay } from './game-service';
 import { communityRoute } from './community-service';
 import {isPartnerCode,partnerSignupInfo,preparePartnerSignup,bindPartnerSignup,partnerAdmission} from './partner-signup';
 import { SocialError, socialRoute, referralInfo, prepareReferral, bindReferral, admission, ensureSocial, deleteSocial } from './social-service';
 // The browser talks only to this origin. Supabase owns credentials and sessions;
 // D1 owns application data and authorizes every calendar operation.
-export type AppEnv = { DB?: D1Database; SUPABASE_URL?: string; SUPABASE_PUBLISHABLE_KEY?: string };
+export type AppEnv = { DB?: D1Database; SUPABASE_URL?: string; SUPABASE_PUBLISHABLE_KEY?: string } & PushEnv;
 type Person = { id: string; email: string; email_confirmed_at?: string; user_metadata?: { name?: string } };
 const cookieAccess = '__Host-clima-access';
 const cookieRefresh = '__Host-clima-refresh';
@@ -53,6 +55,8 @@ async function authFetch(env: AppEnv, path: string, method = 'GET', body?: unkno
     if (result.status === 429) throw new Problem(429, 'Muitas tentativas de acesso. Aguarde alguns minutos antes de tentar novamente.');
     if (code === 'email_not_confirmed') throw new Problem(400, 'Confirme seu e-mail antes de entrar.');
     if (code === 'email_address_not_authorized') throw new Problem(503, 'O envio de e-mails ainda precisa ser liberado pelo responsável pelo app.');
+    if (result.status>=500) throw new Problem(503,'O acesso está temporariamente indisponível. Tente novamente.');
+    if(path.includes('grant_type=refresh_token')){console.info(JSON.stringify({event:'auth.refresh',outcome:'rejected',status:result.status}));throw new Problem(401,'Sua sessão terminou. Entre novamente.');}
     if (path === 'user') throw new Problem(401, 'Sua sessão expirou. Entre novamente.');
     throw new Problem(400, code === 'weak_password' ? 'Escolha uma senha mais forte, com pelo menos 6 caracteres.' : 'Não foi possível concluir. Confira os dados e tente novamente.');
   }
@@ -65,6 +69,7 @@ async function person(req: Request, env: AppEnv): Promise<Person> {
   if (!user.id || !user.email || !user.email_confirmed_at) throw new Problem(401, 'Confirme seu e-mail e entre novamente.');
   const deleted = await env.DB!.prepare('SELECT user_id FROM cd_deleted_accounts WHERE user_id = ?').bind(user.id).all();
   if (deleted.results.length) throw new Problem(403, 'Esta conta foi encerrada no Clima a Dois.');
+  await checkSession(req,env,user.id,token);
   const partnerEntry=await admission(env,user,()=>partnerAdmission(env,user));
   await profile(env,user);
   if(partnerEntry)await env.DB!.prepare('DELETE FROM cd_partner_signups WHERE user_id=?').bind(user.id).run();
@@ -128,26 +133,35 @@ async function authRoute(req: Request, env: AppEnv) {
   }
   if (action === 'referral-info') { const partner=isPartnerCode(body.code),inviter=partner?await partnerSignupInfo(env,body.code):await referralInfo(env,body.code);return response({name:inviter.name,kind:partner?'partner':'friend'}); }
   if (action === 'logout') {
+    await revokeSession(req,env);
     const token = cookie(req, cookieAccess);
     if (token) { try { await authFetch(env, 'logout?scope=local', 'POST', {}, token); } catch { /* clear local cookies even for expired sessions */ } }
-    return response({ ok: true }, 200, sessionCookies());
+    return response({ ok: true }, 200, [...sessionCookies(),clearDeviceCookie()]);
   }
   if (action === 'refresh') {
     const refresh = cookie(req, cookieRefresh);
     if (!refresh) throw new Problem(401, 'Entre novamente para continuar.');
+    const oldAccess=cookie(req,cookieAccess);
+    const device=(req.headers.get('cookie')||'').includes('__Host-clima-device=');
+    if(device){const saved=(await env.DB!.prepare('SELECT user_id FROM cd_app_sessions WHERE id=?').bind(await sha(cookie(req,'__Host-clima-device'))).all<any>()).results[0];if(!saved)throw new Problem(401,'Entre novamente.');await checkSession(req,env,saved.user_id,oldAccess);}
     const session = await authFetch(env, 'token?grant_type=refresh_token', 'POST', { refresh_token: refresh });
-    return response({ ok: true }, 200, sessionCookies(session));
+    const verified=await authFetch(env,'user','GET',undefined,session.access_token);
+    const deviceCookie=await establishSession(req,env,verified.id,session.access_token);
+    console.info(JSON.stringify({event:'auth.refresh',outcome:'ok'}));
+    return response({ ok: true }, 200, [...sessionCookies(session),deviceCookie]);
   }
   if (action === 'session') {
     if (typeof body.access_token !== 'string' || typeof body.refresh_token !== 'string' || !/^[A-Za-z0-9_.-]+$/.test(body.access_token) || !/^[A-Za-z0-9_-]+$/.test(body.refresh_token)) throw new Problem(400, 'Link inválido.');
-    await authFetch(env, 'user', 'GET', undefined, body.access_token);
-    return response({ ok: true }, 200, sessionCookies(body));
+    const verified=await authFetch(env, 'user', 'GET', undefined, body.access_token);
+    return response({ ok: true }, 200, [...sessionCookies(body),await establishSession(req,env,verified.id,body.access_token,true)]);
   }
   if (action === 'set-password') {
-    await person(req, env);
+    const current=await person(req, env);
     if (typeof body.password !== 'string' || body.password.length < 6 || body.password.length > 128) throw new Problem(400, 'Use uma senha entre 6 e 128 caracteres.');
     await authFetch(env, 'user', 'PUT', { password: body.password }, cookie(req, cookieAccess));
-    return response({ ok: true });
+    await revokeSession(req,env,current.id);
+    try{await authFetch(env,'logout?scope=global','POST',{},cookie(req,cookieAccess));}catch{}
+    return response({ok:true},200,[...sessionCookies(),clearDeviceCookie()]);
   }
   if (typeof body.email !== 'string' || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(body.email) || body.email.length > 254) throw new Problem(400, 'Digite um e-mail válido.');
   const email = body.email.trim().toLowerCase();
@@ -168,7 +182,7 @@ async function authRoute(req: Request, env: AppEnv) {
     const existing=await env.DB!.prepare('SELECT 1 FROM cd_profiles WHERE user_id=?').bind(user.id).all();
     if(!existing.results.length)await bindPartnerSignup(env,await preparePartnerSignup(env,user.email,body.referralCode),user);
   }
-  return session.access_token ? response({ ok: true }, 200, sessionCookies(session)) : response({ confirmation: true, message: 'Confira seu e-mail para confirmar o cadastro. Depois volte aqui e entre.' });
+  return session.access_token ? response({ ok: true }, 200, [...sessionCookies(session),await establishSession(req,env,(await authFetch(env,'user','GET',undefined,session.access_token)).id,session.access_token,true)]) : response({ confirmation: true, message: 'Confira seu e-mail para confirmar o cadastro. Depois volte aqui e entre.' });
 }
 async function accountRoute(req: Request, env: AppEnv, user: Person) {
   if (req.method === 'GET') return response(await accountState(req, env, user));
@@ -220,6 +234,7 @@ async function accountRoute(req: Request, env: AppEnv, user: Person) {
       env.DB!.prepare('DELETE FROM cd_members WHERE couple_id=?').bind(couple.id),
     ]);
     if (body.action === 'delete-data') {
+      await revokeSession(req,env,user.id);
       await deleteSocial(env,user.id);
       // Personal data is removed; shared notes remain with the former couple.
       await env.DB!.batch([
@@ -325,18 +340,19 @@ async function chatRoute(req: Request, env: AppEnv, user: Person) {
   if(!saved.meta.changes)throw new Problem(409,'O vínculo mudou. Sua mensagem não foi enviada.');
   return response({sent:true});
 }
-export async function handleApp(req: Request, env: AppEnv, route: 'auth' | 'account' | 'entries' | 'chat' | 'social' | 'game' | 'community') {
+export async function handleApp(req: Request, env: AppEnv, route: 'auth' | 'account' | 'entries' | 'chat' | 'social' | 'game' | 'community' | 'push') {
   try {
     if (!env.DB) throw new Problem(503, 'Armazenamento indisponível.');
     if (route === 'auth') return await authRoute(req, env);
     const user = await person(req, env);
+    if (route === 'push') {const result=await pushRoute(req,env,user);return response(result.body,200,result.cookies||[]);}
     if (route === 'game') return response(await gameRoute(req,env,user));
     if (route === 'community') return response(await communityRoute(req,env,user));
     if (route === 'social') return response(await socialRoute(req,env,user));
     if (route === 'chat') return await chatRoute(req,env,user);
     return route === 'account' ? await accountRoute(req, env, user) : await entriesRoute(req, env, user);
   } catch (e) {
-    if (e instanceof Problem || e instanceof SocialError) return response({ error: e.message }, e.status);
+    if (e instanceof Problem || e instanceof SocialError || e instanceof SessionError) return response({ error: e.message }, e.status);
     // Do not leak SQL, provider responses, tokens, or request bodies.
     return response({ error: 'Não foi possível concluir agora. Tente novamente.' }, 500);
   }

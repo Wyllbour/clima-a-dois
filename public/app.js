@@ -1,9 +1,10 @@
-let referralFromLink=new URLSearchParams(location.search).get('convite')||'';if(!/^CLIMA-[A-Z0-9]{8}$/i.test(referralFromLink))referralFromLink='';
+let referralFromLink=new URLSearchParams(location.search).get('convite')||'';if(!/^CLIMA-[A-Z0-9]{8,32}$/i.test(referralFromLink))referralFromLink='';
 let partnerFromLink=new URLSearchParams(location.search).get('convite')||'';if(!/^[A-Z2-9]{10}$/i.test(partnerFromLink))partnerFromLink='';else partnerFromLink=partnerFromLink.toUpperCase();
 const types=[['boa','☀️','De boa','#e6ae45'],['brava','🌩️','Irritado(a)','#d87694'],['doente','🤒','Doente','#6ca99c'],['cabeca','🤕','Dor de cabeça','#a68acc'],['cansada','😴','Cansado(a)','#8d9fce'],['semclima','☁️','Sem clima','#a9b8bb'],['outro','💬','Outro motivo','#c7b59c'],['triste','😢','Triste','#819bc7'],['brigou','💢','Brigou comigo','#c86c7e']];
 const moodBg={boa:'#fff0d5',brava:'#fbe0e9',doente:'#e2f3ed',cabeca:'#eee5fb',cansada:'#e7ebfc',semclima:'#eef0f7',outro:'#f5e7f0',triste:'#e5edfa',brigou:'#fbe0e6'};
 const $=id=>document.getElementById(id),editor={open:false,close(){this.open=false;view('calendar');},showModal(){this.open=true;view('register');}};
 let partnerSticker='';
+let accountEpoch=0;
 let account,allData=emptyData(),data={},scope='me',currentView='feed',ready=false,refreshing=false,refreshPromise,authState='login',invite;
 let selected=iso(new Date()),month=new Date(selected+'T12:00:00'),chosen=new Set(),editingVersion,editingScope;
 function emptyData(){return {me:{},partner:{},us:{},legacy:{},partnerLegacy:{},perception:{},partnerPerception:{},intimacy:{},partnerIntimacy:{},versions:{}};}
@@ -17,7 +18,7 @@ function toast(s){$('toast').textContent=s;$('toast').hidden=false;clearTimeout(
 async function request(path,method='GET',body,retry=true){
  const r=await fetch('/api/'+path,{method,credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(22000)});
  if(r.status===401&&retry&&path!=='auth'){
-  if(!refreshPromise)refreshPromise=request('auth','POST',{action:'refresh'},false).finally(()=>{refreshPromise=null;});
+  if(!refreshPromise)refreshPromise=(navigator.locks?navigator.locks.request('clima-session-refresh',async()=>{const check=await fetch('/api/account',{credentials:'same-origin',cache:'no-store'});if(check.ok)return;if(check.status!==401){const error=Error('A conexão está temporariamente indisponível.');error.status=503;throw error;}return request('auth','POST',{action:'refresh'},false);}):request('auth','POST',{action:'refresh'},false)).finally(()=>{refreshPromise=null;});
   await refreshPromise;return request(path,method,body,false);
  }
  const value=await r.json().catch(()=>({}));
@@ -27,6 +28,7 @@ function pendingInvite(){try{return partnerFromLink||sessionStorage.getItem('cli
 function rememberPartnerInvite(code){partnerFromLink=code;try{sessionStorage.setItem('clima-invite',code);}catch{}}
 function clearInvite(){partnerFromLink='';try{sessionStorage.removeItem('clima-invite');}catch{}}
 function showLogin(message=''){
+ ++accountEpoch;document.body.classList.remove('auth-boot');
  ready=false;account=null;currentView='feed';allData=emptyData();data={};invite=null;if(typeof lockIntimacy==='function')lockIntimacy();chatCouple=null;chatSignature='';pendingChat=null;$('chatMessages').textContent='';$('chatText').value='';editor.open=false;$('notes').value='';$('history').textContent='';$('dayDetail').textContent='';$('accountEmail').textContent='';$('profileName').value='';$('inviteResult').hidden=true;document.body.classList.add('locked');authMode(referralFromLink||pendingInvite()?'signup':'login');if(typeof clearSocial==='function')clearSocial();$('authError').textContent=message;$('inviteNotice').hidden=!pendingInvite();
 }
 function authMode(mode){
@@ -49,10 +51,11 @@ $('authForm').onsubmit=async e=>{
  }catch(error){$('authError').textContent=error.name==='TimeoutError'?'A conexão demorou. Tente novamente.':error.message;}finally{button.disabled=false;}
 };
 async function initialize(){
- try{account=await request('account');allData=await request('entries');if(!['me','partner','us','legacy'].every(k=>valid(allData[k])))throw Error('Não foi possível carregar o calendário.');
-  if(typeof loadSocial==='function')loadSocial();ready=true;document.body.classList.remove('locked');data=allData[scope];updateAccount();render();view(currentView);$('syncStatus').textContent='♡ Calendário sincronizado';
+ const epoch=++accountEpoch;
+ try{const freshAccount=await request('account'),freshData=await request('entries');if(epoch!==accountEpoch)return;account=freshAccount;allData=freshData;if(!['me','partner','us','legacy'].every(k=>valid(allData[k])))throw Error('Não foi possível carregar o calendário.');
+  if(typeof loadSocial==='function')loadSocial();ready=true;document.body.classList.remove('locked','auth-boot');data=allData[scope];updateAccount();render();view(currentView);$('syncStatus').textContent='♡ Calendário sincronizado';
   if(pendingInvite()&&!account.couple){$('joinCode').value=pendingInvite();await openAccountSettings();$('accountMessage').textContent='Convite de casal recebido. Confira o código e toque em Aceitar convite e vincular.';$('joinForm').scrollIntoView({block:'center'});}
- }catch(error){showLogin(error.status===401||error.status===400?'':error.message);}
+ }catch(error){if(epoch!==accountEpoch)return;if([401,400,403].includes(error.status))showLogin(error.status===401?'':error.message);else if(ready){$('syncStatus').textContent='Conexão interrompida. Seus dados continuam nesta tela.';}else{document.body.classList.add('auth-boot');$('bootMessage').textContent=navigator.onLine?'Não foi possível recuperar a conexão. Tente novamente.':'Você está sem conexão. Conecte-se para recuperar sua sessão.';$('bootRetry').hidden=false;}}
 }
 function updateAccount(){
  $('accountName').textContent=account.user.name;$('accountEmail').textContent=account.user.email;if(document.activeElement!==$('profileName'))$('profileName').value=account.user.name;
@@ -70,9 +73,9 @@ function updateScope(){
 }
 function setScope(next){scope=next;updateScope();render();}
 async function refreshShared(){
- if(!ready||refreshing||editor.open||document.hidden)return;refreshing=true;
- try{const freshAccount=await request('account'),fresh=await request('entries');account=freshAccount;allData=fresh;updateAccount();render();if(currentView==='intimacy'&&typeof renderIntimacy==='function')renderIntimacy(true);$('syncStatus').textContent='♡ Calendário sincronizado';}
- catch(error){if(error.status===401||error.status===403)showLogin(error.message);else $('syncStatus').textContent='Sem conexão — toque para tentar novamente';}finally{refreshing=false;}
+ if(!ready||refreshing||editor.open||document.hidden)return;refreshing=true;const epoch=accountEpoch,user=account?.user.id;
+ try{const freshAccount=await request('account'),fresh=await request('entries');if(epoch!==accountEpoch||user!==account?.user.id)return;account=freshAccount;allData=fresh;updateAccount();render();if(currentView==='intimacy'&&typeof renderIntimacy==='function')renderIntimacy(true);$('syncStatus').textContent='♡ Calendário sincronizado';}
+ catch(error){if(epoch!==accountEpoch)return;if(error.status===401||error.status===403)showLogin(error.message);else $('syncStatus').textContent='Sem conexão — toque para tentar novamente';}finally{refreshing=false;}
 }
 function tags(v){return v.tags.map(t=>{const x=types.find(a=>a[0]===t);return '<span class="tag" style="--mood-bg:'+moodBg[t]+'">'+x[1]+' '+x[2]+'</span>';}).join('');}
 function render(){
@@ -186,3 +189,6 @@ function openPartnerChat(){$('chatView').classList.add('chat-open');refreshChat(
 function closePartnerChat(){$('chatView').classList.remove('chat-open');}
 
 $('authPasswordToggle').onclick=()=>{const visible=$('authPassword').type==='password';$('authPassword').type=visible?'text':'password';$('authPasswordToggle').setAttribute('aria-label',visible?'Ocultar senha':'Mostrar senha');$('authPasswordToggle').setAttribute('aria-pressed',String(visible));};
+
+$('bootRetry').onclick=()=>{ $('bootRetry').hidden=true; $('bootMessage').textContent='Recuperando seu acesso…'; initialize(); };
+window.addEventListener('online',()=>{if(!ready&&document.body.classList.contains('auth-boot'))initialize();});
