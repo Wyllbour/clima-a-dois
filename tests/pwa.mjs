@@ -9,7 +9,7 @@ let activation;
 events.activate({ waitUntil: p => activation = p });
 await activation;
 assert.deepEqual(deleted, ['clima-public-icons-old']);
-for (const path of ['/', '/api/chat', '/api/entries', '/api/social?action=feed', '/api/community?action=stories', '/?convite=CLIMA-12345678', '/icon-192.png?convite=secret', '/app.js?v=1']) {
+for (const path of ['/', '/notificacoes', '/api/notifications', '/api/chat', '/api/entries', '/api/social?action=feed', '/api/community?action=stories', '/?convite=CLIMA-12345678', '/icon-192.png?convite=secret', '/app.js?v=1']) {
     let intercepted = false;
     events.fetch({ request: new Request('https://app.test' + path), respondWith() { intercepted = true; } });
     assert.equal(intercepted, false, path);

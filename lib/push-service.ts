@@ -1,3 +1,6 @@
+import {openNotification} from './notification-service';
+import {canPost} from './social-service';
+import {activityAccess} from './game-service';
 import {buildPushPayload,type PushSubscription} from '@block65/webcrypto-web-push';
 import {digest,deviceToken,establishSession,checkSession,SessionError} from './app-sessions';
 import {privateChat,room} from './community-service';
@@ -7,9 +10,9 @@ const q=(e:Env,s:string,...v:any[])=>e.DB!.prepare(s).bind(...v);
 const rows=async(e:Env,s:string,...v:any[])=>(await q(e,s,...v).all<any>()).results;
 const one=async(e:Env,s:string,...v:any[])=>(await rows(e,s,...v))[0];
 const fail=(s:string,n=400):never=>{throw new SessionError(n,s);};
-export const pushDefaults={enabled:true,conversations:true,invites:true,games:true,xp:true,live:false,preview:false,sound:true,vibrate:false,quiet:false,quietStart:'22:00',quietEnd:'07:00',timeZone:'America/Cuiaba'};
-async function preferences(e:Env,u:string){const r=await one(e,'SELECT preferences FROM cd_push_preferences WHERE user_id=?',u);return {...pushDefaults,...(r?JSON.parse(r.preferences):{})} as typeof pushDefaults;}
-function category(n:Notice){return n.kind==='message'?'conversations':n.kind==='xp'?'xp':n.kind==='live'?'live':/play|activity|catalog|challenge/.test(n.kind)?'games':'invites';}
+export const pushDefaults={enabled:true,conversations:true,feed:true,invites:true,games:true,xp:true,live:false,preview:false,sound:true,vibrate:false,quiet:false,quietStart:'22:00',quietEnd:'07:00',timeZone:'America/Cuiaba'};
+async function preferences(e:Env,u:string){const r=await one(e,'SELECT preferences FROM cd_push_preferences WHERE user_id=?',u);const p={...pushDefaults,...(r?JSON.parse(r.preferences):{})} as typeof pushDefaults;if((await one(e,'SELECT notifications FROM cd_game_preferences WHERE user_id=?',u))?.notifications===0)p.games=false;return p;}
+function category(n:Notice){if(n.kind.startsWith('feed-')||n.kind==='post-published')return 'feed';if(['proposal','accepted','completed','confirmed','cancel','reject','defer'].includes(n.kind))return 'games';return n.kind==='message'?'conversations':n.kind==='xp'?'xp':n.kind==='live'?'live':/play|activity|catalog|challenge/.test(n.kind)?'games':'invites';}
 export function quietNow(p:typeof pushDefaults,now=Date.now()){if(!p.quiet||p.quietStart===p.quietEnd)return false;const time=new Intl.DateTimeFormat('en-GB',{timeZone:p.timeZone,hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date(now));return p.quietStart<p.quietEnd?time>=p.quietStart&&time<p.quietEnd:time>=p.quietStart||time<p.quietEnd;}
 const decode=(s:string)=>Uint8Array.from(atob(s.replaceAll('-','+').replaceAll('_','/')),x=>x.charCodeAt(0));
 const encode=(b:Uint8Array)=>btoa(String.fromCharCode(...b)).replaceAll('+','-').replaceAll('/','_').replaceAll('=','');
@@ -28,6 +31,8 @@ async function contextAllowed(e:Env,u:string,context:string){
  if(context.startsWith('couple:'))return !!await one(e,'SELECT 1 FROM cd_members WHERE user_id=? AND couple_id=? AND (SELECT COUNT(*) FROM cd_members WHERE couple_id=?)=2',u,context.slice(7),context.slice(7));
  if(context.startsWith('private:')){try{await privateChat(e,context.slice(8),u);return true;}catch{return false;}}
  if(context.startsWith('game:')){try{const s=await room(e,context.slice(5),u);return !['expired','cancelled','completed'].includes(s.s.state);}catch{return false;}}
+ if(context.startsWith('post:'))return !!await canPost(e,u,context.slice(5));
+ if(context.startsWith('activity:')){try{await activityAccess(e,u,context.slice(9));return true;}catch{return false;}}
  return context==='';
 }
 async function authorized(e:Env,n:Notice){
@@ -41,7 +46,7 @@ async function authorized(e:Env,n:Notice){
  return true;
 }
 async function visible(e:Env,n:Notice){return !!(n.context&&await one(e,'SELECT 1 FROM cd_push_presence WHERE user_id=? AND context=? AND seen_at>?',n.user_id,n.context,Date.now()-25000));}
-async function allowed(e:Env,n:Notice){const p=await preferences(e,n.user_id);return p.enabled&&p[category(n)]&&!quietNow(p)&&await authorized(e,n)&&!await visible(e,n)&&!await one(e,'SELECT 1 FROM cd_push_mutes WHERE user_id=? AND context=?',n.user_id,n.context);}
+async function allowed(e:Env,n:Notice){const p=await preferences(e,n.user_id);if(category(n)==='games'&&(await one(e,'SELECT notifications FROM cd_game_preferences WHERE user_id=?',n.user_id))?.notifications===0)return false;return p.enabled&&p[category(n)]&&!quietNow(p)&&await authorized(e,n)&&!await visible(e,n)&&!await one(e,'SELECT 1 FROM cd_push_mutes WHERE user_id=? AND context=?',n.user_id,n.context);}
 async function safePayload(e:Env,n:Notice){
  const categoryName=category(n),p=await preferences(e,n.user_id);let body=n.kind==='test'?'As notificações estão prontas neste aparelho.':categoryName==='conversations'?'Você recebeu uma nova mensagem.':categoryName==='xp'?'Você recebeu uma atualização de XP.':categoryName==='games'?'Há uma atualização para você no app.':'Você recebeu uma nova notificação.';
  if(n.kind==='message'&&p.preview){const m=n.context.startsWith('couple:')?await one(e,'SELECT body FROM cd_messages WHERE id=? AND couple_id=?',n.entity_id,n.context.slice(7)):await one(e,'SELECT body FROM cd_private_messages WHERE id=? AND chat_id=?',n.entity_id,n.context.slice(8));if(m)body=String(m.body).replace(/(?:https?:\/\/|data:|www\.)\S+/gi,'[link]').replace(/[\u0000-\u001f]/g,' ').slice(0,140);}
@@ -61,10 +66,10 @@ export async function pushRoute(req:Request,e:Env,u:{id:string}){
  const {id,cookies}=await deviceSession(req,e,u.id),now=Date.now();
  const rate=await one(e,'INSERT INTO cd_rate_limits VALUES(?,1,?) ON CONFLICT(key) DO UPDATE SET hits=hits+1 RETURNING hits','push:'+u.id+':'+Math.floor(now/60000),now+120000);if(rate.hits>120)fail('Aguarde um minuto antes de tentar novamente.',429);
  if(b.action==='preferences'){
-  const p={...await preferences(e,u.id)};for(const k of ['enabled','conversations','invites','games','xp','live','preview','sound','vibrate','quiet'] as const){if(b.preferences?.[k]!==undefined){if(typeof b.preferences[k]!=='boolean')fail('Preferência inválida.');p[k]=b.preferences[k];}}
+  const p={...await preferences(e,u.id)};for(const k of ['enabled','conversations','feed','invites','games','xp','live','preview','sound','vibrate','quiet'] as const){if(b.preferences?.[k]!==undefined){if(typeof b.preferences[k]!=='boolean')fail('Preferência inválida.');p[k]=b.preferences[k];}}
   for(const k of ['quietStart','quietEnd'] as const)if(b.preferences?.[k]!==undefined){if(!/^([01]\d|2[0-3]):[0-5]\d$/.test(b.preferences[k]))fail('Horário inválido.');p[k]=b.preferences[k];}
   if(b.preferences?.timeZone){try{new Intl.DateTimeFormat('en',{timeZone:b.preferences.timeZone});}catch{fail('Fuso horário inválido.');}p.timeZone=b.preferences.timeZone;}
-  await q(e,'INSERT INTO cd_push_preferences VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET preferences=excluded.preferences',u.id,JSON.stringify(p)).run();return {body:{ok:true,preferences:p},cookies};
+  const writes=[q(e,'INSERT INTO cd_push_preferences VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET preferences=excluded.preferences',u.id,JSON.stringify(p))];if(typeof b.preferences?.games==='boolean')writes.push(q(e,'UPDATE cd_game_preferences SET notifications=? WHERE user_id=?',p.games?1:0,u.id));await e.DB!.batch(writes);return {body:{ok:true,preferences:p},cookies};
  }
  if(b.action==='subscribe'){
   if(!configured)fail('Notificações em preparação.',503);const s=await validateSubscription(b.subscription),hash=await digest(s.endpoint),old=await one(e,'SELECT * FROM cd_push_subscriptions WHERE endpoint_hash=?',hash);
@@ -86,6 +91,10 @@ export async function pushRoute(req:Request,e:Env,u:{id:string}){
   if(!await one(e,'SELECT 1 FROM cd_push_subscriptions WHERE user_id=? AND session_id=? AND expires_at>?',u.id,id,now))fail('Ative as notificações neste aparelho primeiro.');
   const rate=await one(e,'INSERT INTO cd_rate_limits VALUES(?,1,?) ON CONFLICT(key) DO UPDATE SET hits=hits+1 RETURNING hits','push-test:'+id+':'+Math.floor(now/60000),now+120000);if(rate.hits>3)fail('Aguarde um minuto para testar novamente.',429);
   const event=crypto.randomUUID();await e.DB!.batch([q(e,"INSERT INTO cd_notifications(id,user_id,actor,kind,message,created_at) VALUES(?,?,'','test','Teste de notificação solicitado.',?)",event,u.id,now),q(e,"INSERT INTO cd_push_deliveries(id,event_id,subscription_id,status,next_at) SELECT ?,?,id,'pending',? FROM cd_push_subscriptions WHERE user_id=? AND session_id=?",crypto.randomUUID(),event,now,u.id,id),q(e,'DELETE FROM cd_push_events WHERE id=?',event)]);return {body:{ok:true,eventId:event,message:'Teste agendado. Aguarde o aviso; o recebimento depende do aparelho.'},cookies};
+ }
+ if(b.action==='open-event'){
+  const d=await one(e,'SELECT n.id FROM cd_push_deliveries d JOIN cd_notifications n ON n.id=d.event_id JOIN cd_push_subscriptions s ON s.id=d.subscription_id WHERE d.id=? AND s.user_id=? AND s.session_id=?',String(b.deliveryId||''),u.id,id);
+  return {body:d?await openNotification(e,u.id,d.id):{available:false,message:'Esse conteúdo não está mais disponível'},cookies};
  }
  if(b.action==='authorize-event'){
   const d=await one(e,'SELECT n.* FROM cd_push_deliveries d JOIN cd_notifications n ON n.id=d.event_id JOIN cd_push_subscriptions s ON s.id=d.subscription_id WHERE d.id=? AND s.user_id=? AND s.session_id=?',String(b.deliveryId||''),u.id,id);

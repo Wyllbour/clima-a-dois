@@ -56,6 +56,7 @@ await ok('auth','a',{action:'logout'},a1);assert.equal((await call('account','a'
 assert.equal((await call('auth','a',{action:'refresh'},a1.replace(/; __Host-clima-device=[^;]+/,''))).r.status,401,'Removing device cookie cannot renew revoked session');
 assert.equal((await call('account','a',null,a1.replace(/; __Host-clima-device=[^;]+/,''))).r.status,401,'Dropping device cookie cannot bypass revocation');
 assert.equal((await call('auth',null,{action:'refresh'},'__Host-clima-refresh=invalid')).r.status,401);
+db.prepare('INSERT INTO cd_game_preferences VALUES(?,?,0)').run('b',Date.now());assert.equal((await ok('push','b',null,b1)).data.preferences.games,false,'Legacy silence remains effective in the consolidated preferences');await ok('push','b',{action:'preferences',preferences:{games:true}},b1);assert.equal(db.prepare('SELECT notifications FROM cd_game_preferences WHERE user_id=?').get('b').notifications,1);
 // Real WebCrypto encryption, mocked push-service boundary, protected subscription storage.
 const receiver=await crypto.subtle.generateKey({name:'ECDH',namedCurve:'P-256'},true,['deriveBits']),clientPublic=new Uint8Array(await crypto.subtle.exportKey('raw',receiver.publicKey)),auth=crypto.getRandomValues(new Uint8Array(16));
 const subscription={endpoint:'https://fcm.googleapis.com/test-subscription',expirationTime:null,keys:{p256dh:enc(clientPublic),auth:enc(auth)}};
@@ -65,6 +66,7 @@ await ok('push','b',{action:'subscribe',subscription},b1);const stored=db.prepar
 await ok('push','b',{action:'test'},b1);await dispatchPush(env);assert.equal(pushes.length,1);assert.equal(pushes[0].init.headers['Content-Encoding']||pushes[0].init.headers['content-encoding'],'aes128gcm');
 const delivery=db.prepare("SELECT * FROM cd_push_deliveries WHERE status='accepted'").get();assert(delivery);await dispatchPush(env);assert.equal(pushes.length,1,'Delivery deduplicates');
 const payload=(await ok('push','b',{action:'authorize-event',deliveryId:delivery.id},b1)).data;assert.match(payload.body,/prontas/);assert.equal((await call('push','a',{action:'authorize-event',deliveryId:delivery.id},a2)).r.status,404);
+const click=await ok('push','b',{action:'open-event',deliveryId:delivery.id},b1);assert.equal(click.data.available,true);assert.equal(click.data.target.type,'system');assert.equal((await ok('push','b',{action:'open-event',deliveryId:delivery.id},b1)).data.available,true,'Read notification can still open its authorized destination');assert.equal((await ok('push','a',{action:'open-event',deliveryId:delivery.id},a2)).data.available,false);
 // Decrypt independently using RFC8291 to verify that the transport contains only an opaque handle.
 const body=new Uint8Array(pushes[0].init.body),salt=body.slice(0,16),serverPublic=body.slice(21,21+body[20]),cipher=body.slice(21+body[20]);
 const shared=await crypto.subtle.deriveBits({name:'ECDH',public:await crypto.subtle.importKey('raw',serverPublic,{name:'ECDH',namedCurve:'P-256'},false,[])},receiver.privateKey,256);
