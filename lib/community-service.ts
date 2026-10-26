@@ -263,6 +263,12 @@ export async function communityRoute(req: Request, e: Env, u: User) {
                 }
                 catch { }
             }
+            // Only query previews after every conversation has passed its own ACL.
+            const previews = await rows(e, 'SELECT m.chat_id,m.body,m.created_at FROM cd_private_messages m WHERE m.chat_id IN(SELECT value FROM json_each(?)) AND m.id=(SELECT latest.id FROM cd_private_messages latest WHERE latest.chat_id=m.chat_id ORDER BY latest.created_at DESC,latest.id DESC LIMIT 1)', JSON.stringify(items.map(c=>c.id)));
+            for (const chat of items) {
+                const last = previews.find(m=>m.chat_id===chat.id);
+                (chat as typeof chat & {lastMessage: unknown}).lastMessage = last ? {text:last.body,createdAt:last.created_at} : null;
+            }
             return { items };
         }
         if (action === 'messages') {
