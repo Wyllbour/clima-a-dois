@@ -35,7 +35,15 @@ for (const [a, b] of [['a', 'b'], ['c', 'd']]) {
     await ok('account', b, { action: 'join', code: invite.code });
 }
 const social = (who, b) => ok('social', who, b);
-await social('a', { action: 'profile', name: 'Anfitrião', username: 'anfitriao', bio: 'Bio pública', photo: 'data:image/jpeg;base64,/9j/2Q==', visibility: 'public', showCouple: true });
+const profileUpdate={action:'profile',name:'Anfitrião',username:'anfitriao',bio:'Bio pública',photo:'data:image/jpeg;base64,/9j/2Q==',visibility:'public',showCouple:true};
+await social('a', {...profileUpdate,sex:'male'});
+assert.equal((await social('a')).me.sex,'male');
+await social('a',profileUpdate); // Older clients must not reset the optional field.
+assert.equal((await social('a')).me.sex,'male');
+assert.equal((await social('b')).me.sex,'undisclosed');
+assert.equal((await call('social','a',{...profileUpdate,sex:'invalid'})).status,400);
+assert.equal((await ok('social?action=profile&id=a','b')).profile.sex,undefined);
+assert.equal((await ok('social?action=profile&id=a','a')).profile.sex,undefined);
 const hidden = (await ok('social?action=profile&id=a', 'e')).profile;
 assert.equal(hidden.limited, true);
 for (const k of ['photo', 'xp', 'level', 'username', 'code', 'achievements'])
