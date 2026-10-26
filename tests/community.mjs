@@ -93,6 +93,8 @@ const chat = await post('a', { action: 'chat-create', kind: 'direct', target: 'e
 await post('a', { action: 'chat-send', id: chat.id, messageId: 'message-12345', text: 'Só para você' });
 await post('a', { action: 'chat-send', id: chat.id, messageId: 'message-12345', text: 'Só para você' });
 assert.equal((await ok('community?action=messages&id=' + chat.id, 'e')).messages.length, 1);
+assert.equal((await ok('community?action=chats', 'a')).items.find(c=>c.id===chat.id).lastMessage.text, 'Só para você');
+assert.equal((await ok('community?action=chats', 'b')).items.some(c=>c.id===chat.id), false, 'Individual message previews remain invisible to the partner');
 assert.equal((await call('community?action=messages&id=' + chat.id, 'b')).status, 403);
 const cc = await post('a', { action: 'chat-create', kind: 'couples', target: 'c' });
 await post('a', { action: 'chat-send', id: cc.id, messageId: 'couples-12345', text: 'Olá, casais' });
