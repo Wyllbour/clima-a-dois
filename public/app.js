@@ -1,4 +1,5 @@
 let referralFromLink=new URLSearchParams(location.search).get('convite')||'';if(!/^CLIMA-[A-Z0-9]{8}$/i.test(referralFromLink))referralFromLink='';
+let partnerFromLink=new URLSearchParams(location.search).get('convite')||'';if(!/^[A-Z2-9]{10}$/i.test(partnerFromLink))partnerFromLink='';else partnerFromLink=partnerFromLink.toUpperCase();
 const types=[['boa','☀️','De boa','#e6ae45'],['brava','🌩️','Irritado(a)','#d87694'],['doente','🤒','Doente','#6ca99c'],['cabeca','🤕','Dor de cabeça','#a68acc'],['cansada','😴','Cansado(a)','#8d9fce'],['semclima','☁️','Sem clima','#a9b8bb'],['outro','💬','Outro motivo','#c7b59c'],['triste','😢','Triste','#819bc7'],['brigou','💢','Brigou comigo','#c86c7e']];
 const moodBg={boa:'#fff0d5',brava:'#fbe0e9',doente:'#e2f3ed',cabeca:'#eee5fb',cansada:'#e7ebfc',semclima:'#eef0f7',outro:'#f5e7f0',triste:'#e5edfa',brigou:'#fbe0e6'};
 const $=id=>document.getElementById(id),editor={open:false,close(){this.open=false;view('calendar');},showModal(){this.open=true;view('register');}};
@@ -22,23 +23,26 @@ async function request(path,method='GET',body,retry=true){
  const value=await r.json().catch(()=>({}));
  if(!r.ok){const error=Error(value.error||'Não foi possível concluir. Tente novamente.');error.status=r.status;throw error;}return value;
 }
-function pendingInvite(){try{return sessionStorage.getItem('clima-invite')||'';}catch{return '';}}
-function clearInvite(){try{sessionStorage.removeItem('clima-invite');}catch{}}
+function pendingInvite(){try{return partnerFromLink||sessionStorage.getItem('clima-invite')||'';}catch{return partnerFromLink;}}
+function rememberPartnerInvite(code){partnerFromLink=code;try{sessionStorage.setItem('clima-invite',code);}catch{}}
+function clearInvite(){partnerFromLink='';try{sessionStorage.removeItem('clima-invite');}catch{}}
 function showLogin(message=''){
- ready=false;account=null;currentView='feed';allData=emptyData();data={};invite=null;if(typeof lockIntimacy==='function')lockIntimacy();chatCouple=null;chatSignature='';pendingChat=null;$('chatMessages').textContent='';$('chatText').value='';editor.open=false;$('notes').value='';$('history').textContent='';$('dayDetail').textContent='';$('accountEmail').textContent='';$('profileName').value='';$('inviteResult').hidden=true;document.body.classList.add('locked');authMode(typeof referralFromLink!=='undefined'&&referralFromLink?'signup':'login');if(typeof clearSocial==='function')clearSocial();$('authError').textContent=message;$('inviteNotice').hidden=!pendingInvite();
+ ready=false;account=null;currentView='feed';allData=emptyData();data={};invite=null;if(typeof lockIntimacy==='function')lockIntimacy();chatCouple=null;chatSignature='';pendingChat=null;$('chatMessages').textContent='';$('chatText').value='';editor.open=false;$('notes').value='';$('history').textContent='';$('dayDetail').textContent='';$('accountEmail').textContent='';$('profileName').value='';$('inviteResult').hidden=true;document.body.classList.add('locked');authMode(referralFromLink||pendingInvite()?'signup':'login');if(typeof clearSocial==='function')clearSocial();$('authError').textContent=message;$('inviteNotice').hidden=!pendingInvite();
 }
 function authMode(mode){
  authState=mode;if($('referralWrap')){$('referralWrap').hidden=mode!=='signup';$('referralCode').required=mode==='signup';$('authAdult').required=mode==='signup';}$('authError').textContent='';const signup=mode==='signup',recover=mode==='recover',reset=mode==='set-password';
  $('authTitle').textContent=signup?'Começa com você.':recover?'Vamos recuperar seu acesso.':reset?'Escolha sua nova senha.':'Entre para continuar vivendo momentos especiais.';
  if(mode==='login')$('authTitle').innerHTML='Entre para<br>continuar vivendo<br><em>momentos especiais.</em>';$('authScreen').dataset.mode=mode;$('authFirstAccess').hidden=mode!=='login';$('authInviteHint').hidden=mode!=='login';$('authPassword').type='password';$('authPasswordToggle').setAttribute('aria-label','Mostrar senha');$('authPasswordToggle').setAttribute('aria-pressed','false');
- $('authSubtitle').textContent=signup?'Use um código de convite válido para criar sua conta individual.':recover?'Enviaremos as instruções para o e-mail da sua conta.':reset?'Use pelo menos 6 caracteres.':'Conecte-se, converse, compartilhe e faça o seu Clima a Dois ainda mais especial. 💕';
+ $('authSubtitle').textContent=signup?'Para entrar como par, use o convite de casal de 10 caracteres. Códigos CLIMA-… são convites de amigos.':recover?'Enviaremos as instruções para o e-mail da sua conta.':reset?'Use pelo menos 6 caracteres.':'Conecte-se, converse, compartilhe e faça o seu Clima a Dois ainda mais especial. 💕';
+ if(signup&&!$('referralCode').value&&pendingInvite())$('referralCode').value=pendingInvite();
  $('authNameWrap').hidden=!signup;$('authName').required=signup;$('authEmailWrap').hidden=reset;$('authEmail').required=!reset;
  $('authPasswordWrap').hidden=recover;$('authPassword').required=!recover;$('authPassword').minLength=signup||reset?6:1;$('authPassword').placeholder=signup||reset?'Mínimo de 6 caracteres':'Senha';$('authPassword').autocomplete=signup||reset?'new-password':'current-password';
  $('authSubmitLabel').textContent=signup?'Criar minha conta':recover?'Enviar instruções':reset?'Salvar nova senha':'Entrar';$('signupLink').hidden=signup||reset;$('loginLink').hidden=mode==='login';$('recoverLink').hidden=recover||reset;
 }
 $('authForm').onsubmit=async e=>{
  e.preventDefault();const button=$('authSubmit');button.disabled=true;$('authError').textContent='';
- try{const result=await request('auth','POST',{action:authState,name:$('authName').value,email:$('authEmail').value,password:$('authPassword').value,referralCode:$('referralCode').value.trim().toUpperCase(),adult:$('authAdult').checked});
+ try{const inviteCode=$('referralCode').value.replace(/\s/g,'').toUpperCase(),result=await request('auth','POST',{action:authState,name:$('authName').value,email:$('authEmail').value,password:$('authPassword').value,referralCode:inviteCode,adult:$('authAdult').checked});
+  if(authState==='signup'&&/^[A-Z2-9]{10}$/.test(inviteCode.replaceAll('-','')))rememberPartnerInvite(inviteCode.replaceAll('-',''));
   if(result.confirmation){authMode('login');$('authError').textContent=result.message+' Use a opção Entrar após confirmar. Não é preciso criar a conta novamente.';$('authPassword').value='';}
   else if(authState==='recover'){$('authError').textContent=result.message;$('authPassword').value='';}
   else{$('authPassword').value='';await initialize();}
@@ -47,7 +51,7 @@ $('authForm').onsubmit=async e=>{
 async function initialize(){
  try{account=await request('account');allData=await request('entries');if(!['me','partner','us','legacy'].every(k=>valid(allData[k])))throw Error('Não foi possível carregar o calendário.');
   if(typeof loadSocial==='function')loadSocial();ready=true;document.body.classList.remove('locked');data=allData[scope];updateAccount();render();view(currentView);$('syncStatus').textContent='♡ Calendário sincronizado';
-  if(pendingInvite()&&!account.couple){$('joinCode').value=pendingInvite();openCantinho();$('accountMessage').textContent='Convite recebido. Confira o código e toque em Aceitar convite e vincular.';}
+  if(pendingInvite()&&!account.couple){$('joinCode').value=pendingInvite();openCantinho();$('accountSettings').open=true;$('accountMessage').textContent='Convite de casal recebido. Confira o código e toque em Aceitar convite e vincular.';$('joinForm').scrollIntoView({block:'center'});}
  }catch(error){showLogin(error.status===401||error.status===400?'':error.message);}
 }
 function updateAccount(){

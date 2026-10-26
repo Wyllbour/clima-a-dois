@@ -14,6 +14,7 @@ export default {
   async scheduled(_controller: ScheduledController, env: StagingEnv): Promise<void> {
     if (!env.DB) return;
     await env.DB.batch([
+      env.DB.prepare('DELETE FROM cd_partner_signups WHERE NOT EXISTS(SELECT 1 FROM cd_invites i WHERE i.code_hash=cd_partner_signups.invite_hash AND i.expires_at>?)').bind(Date.now()),
       env.DB.prepare('DELETE FROM cd_stories WHERE expires_at<=?').bind(Date.now()),
       env.DB.prepare('DELETE FROM cd_story_views WHERE story_id NOT IN(SELECT id FROM cd_stories)'),
       env.DB.prepare("UPDATE cd_play_sessions SET state='expired',version=version+1 WHERE expires_at<=? AND state NOT IN('completed','cancelled','expired')").bind(Date.now()),
