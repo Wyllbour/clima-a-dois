@@ -1,4 +1,4 @@
-import { SocialError, stmt, rows, one, blocked, relation, activePair, coupleRequests } from './social-service';
+import { SocialError, stmt, rows, one, blocked, relation, activePair, coupleRequests, profile } from './social-service';
 import {truthConfig,mutateTruth} from './truth-game';
 type Env = {
     DB?: D1Database;
@@ -213,6 +213,14 @@ async function storyAccess(e: Env, u: string, s: any) { if (!s || s.expires_at <
     fail('Status expirado ou indisponível.', 404); if (s.couple_id && (await activePair(e, s.author))?.id !== s.couple_id)
     fail('Status indisponível.', 403); const owner = s.author === u || s.partner === u; if (!owner && (!s.approved || !await friend(e, u, s.author) || s.partner && !await friend(e, u, s.partner)))
     fail('Status privado.', 403); return owner; }
+async function storyMetadata(e:Env,user:string,s:any,own:boolean){
+    const authors=[];
+    for(const id of [s.author,s.partner].filter(Boolean)){
+        const p=await profile(e,user,id);
+        authors.push({id,name:p?.name||'Pessoa',photo:p&&!p.limited?p.photo:''});
+    }
+    return {id:s.id,author:s.author,partner:s.partner,approved:!!s.approved,created_at:s.created_at,expires_at:s.expires_at,own,canApprove:!s.approved&&s.partner===user,seen:!!s.seen,authors};
+}
 async function privateChat(e: Env, id: string, u: string) { const c = await one(e, 'SELECT * FROM cd_private_chats WHERE id=?', id); if (!c)
     fail('Conversa indisponível.', 404); const people: string[] = JSON.parse(c.members); if (!people.includes(u))
     fail('Conversa privada.', 403); for (const p of people)
@@ -238,14 +246,21 @@ export async function communityRoute(req: Request, e: Env, u: User) {
             await stmt(e, 'DELETE FROM cd_stories WHERE expires_at<=?', Date.now()).run();
             await stmt(e, 'DELETE FROM cd_story_views WHERE story_id NOT IN(SELECT id FROM cd_stories)').run();
             const items = [];
-            for (const s of await rows(e, 'SELECT id,author,couple_id,partner,approved,created_at,expires_at FROM cd_stories WHERE expires_at>? AND NOT EXISTS(SELECT 1 FROM cd_story_views v WHERE v.story_id=cd_stories.id AND v.user_id=?) ORDER BY created_at', Date.now(), u.id)) {
+            for (const s of await rows(e, 'SELECT id,author,couple_id,partner,approved,created_at,expires_at,EXISTS(SELECT 1 FROM cd_story_views v WHERE v.story_id=cd_stories.id AND v.user_id=?) AS seen FROM cd_stories WHERE expires_at>? ORDER BY created_at', u.id, Date.now())) {
                 try {
+                    if(s.seen&&url.searchParams.get('includeSeen')!=='1')continue;
                     const owner = await storyAccess(e, u.id, s);
-                    items.push({ ...s, canApprove: !s.approved && s.partner === u.id, own: owner });
+                    items.push(await storyMetadata(e,u.id,s,owner));
                 }
                 catch { }
             }
             return { items };
+        }
+        if(action==='story-view-state'){
+            const s=await one(e,'SELECT id,author,couple_id,partner,approved,created_at,expires_at FROM cd_stories WHERE id=?',url.searchParams.get('id')||'');
+            const own=await storyAccess(e,u.id,s),view=await one(e,'SELECT 1 FROM cd_story_views WHERE story_id=? AND user_id=?',s.id,u.id);
+            if(!view)fail('Abra este status pela lista.',403);
+            return storyMetadata(e,u.id,{...s,seen:true},own);
         }
         if (action === 'moderation') {
             if (!await one(e, 'SELECT 1 FROM cd_game_admins WHERE user_id=?', u.id))
@@ -362,10 +377,12 @@ export async function communityRoute(req: Request, e: Env, u: User) {
             await stmt(e, 'UPDATE cd_stories SET approved=1 WHERE id=?', s.id).run();
             return { ok: true };
         }
-        const result = await stmt(e, 'INSERT INTO cd_story_views VALUES(?,?,?) ON CONFLICT DO NOTHING', s.id, u.id, Date.now()).run();
+        const result = await stmt(e, 'INSERT INTO cd_story_views(story_id,user_id,consumed_at) SELECT id,?,? FROM cd_stories WHERE id=? AND expires_at>? ON CONFLICT DO NOTHING',u.id,Date.now(),s.id,Date.now()).run();
+        // The claim is unique per account and precedes media delivery. Recheck revocation after claiming.
+        const fresh=await one(e,'SELECT * FROM cd_stories WHERE id=?',s.id),own=await storyAccess(e,u.id,fresh);
         if (!result.meta.changes)
             fail('Você já visualizou este status.', 409);
-        return { image: s.image, expiresAt: s.expires_at, pending: !s.approved, canApprove: s.partner === u.id && !s.approved };
+        return {...await storyMetadata(e,u.id,{...fresh,seen:true},own),image:fresh.image,expiresAt:fresh.expires_at,pending:!fresh.approved};
     }
     if (b.action === 'catalog-seen') {
         await stmt(e, 'INSERT INTO cd_catalog_seen VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET seen_at=excluded.seen_at', u.id, Date.now()).run();
