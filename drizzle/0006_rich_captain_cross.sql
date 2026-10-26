@@ -93,7 +93,7 @@ CREATE TABLE `cd_game_preferences` (
 --> statement-breakpoint
 INSERT INTO cd_game_config(kind,individual,couple) VALUES ('partner',40,20),('experience',30,50),('joint',25,40),('friend',20,0),('friend-couple',20,20),('weekly',50,100);
 --> statement-breakpoint
-INSERT INTO cd_game_admins(user_id) VALUES ('970b2669-fa69-43b4-90c8-1e8e5fca10ff');
+-- New installations must assign the first administrator through a separate, verified bootstrap.
 --> statement-breakpoint
 INSERT INTO cd_experiences(id,couple_id,title,description,category,difficulty) VALUES ('connection-talk',NULL,'Uma conversa só de vocês','Reservem um momento sem distrações para ouvir o que cada um deseja compartilhar. Qualquer pergunta pode ser pulada.','Conexão','Leve'),('connection-date',NULL,'Um encontro planejado a dois','Escolham juntos um passeio ou encontro confortável para ambos. Adaptem o plano às preferências de cada um.','Romântico','Leve'),('connection-dance',NULL,'Nossa música','Escolham uma música e curtam esse tempo juntos, respeitando o conforto e a vontade de cada um.','Diversão','Leve');
 

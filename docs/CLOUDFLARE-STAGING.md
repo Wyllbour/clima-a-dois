@@ -12,7 +12,7 @@ O frontend atual já é HTML/JS estático e as seis APIs usam `handleApp`. `clou
 4. Aplique somente migrações versionadas, em banco novo: `pnpm exec wrangler d1 migrations apply clima-a-dois-staging --remote --config wrangler.staging.json`. Confirme no terminal que o nome/ID são exclusivamente os de staging.
 5. Configure Auth Supabase separado de produção. O app requer SUPABASE_URL e SUPABASE_PUBLISHABLE_KEY. Configure-os como variáveis/secrets no Worker; não use service_role. Defina URL do site e callbacks após obter a URL real workers.dev. O app gera convites com location.origin, sem domínio fixo.
 6. Valide o empacotamento sem publicação com `pnpm run build:cloudflare`. Publicação manual de staging: `pnpm run deploy:staging`. Este comando bloqueia a configuração se faltar o binding D1. A URL real é retornada pela Cloudflare; não foi criada nesta etapa.
-7. No painel de integração GitHub, selecione apenas Wyllbour/clima-a-dois, branch develop, root `/`. Build: `pnpm run build:cloudflare`. Deploy: `pnpm run deploy:staging`. Mantenha o nome do Worker clima-a-dois-staging. Não habilite deploy da main/produção. Os recursos, variáveis e migrações precisam existir antes do deploy.
+7. No painel de integração GitHub, selecione apenas Wyllbour/clima-a-dois, branch develop, root `/`. Build: `pnpm run build:cloudflare`. Deploy: `pnpm run deploy:staging`. O Worker criado pelo proprietário se chama clima-a-dois e será usado como ambiente de teste, ligado exclusivamente ao D1 clima-a-dois-staging. Não habilite deploy da main/produção. Os recursos, variáveis e migrações precisam existir antes do deploy.
 
 Para usar o painel sem CLI, primeiro crie D1 e envie o UUID ao responsável pelo código para atualização do binding. A aplicação das sete migrações e configuração Auth ainda serão necessárias. Nenhuma migração é aplicada automaticamente durante build ou deploy.
 
@@ -23,3 +23,6 @@ Teste de roteamento standalone: página inicial, cadastro com query do convite p
 Bootstrap seguro das primeiras contas/admin em banco vazio; novas regras sociais do documento; Stories e jogos; armazenamento privado R2; configuração Auth/callbacks reais e testes completos com dois casais. Ver docs/MIGRATION-STATUS.md. Nenhum deploy em produção está autorizado por este guia.
 
 Referências: https://developers.cloudflare.com/workers/static-assets/binding/ e https://developers.cloudflare.com/d1/reference/migrations/
+
+## Recursos configurados
+D1 de staging criado: clima-a-dois-staging, UUID f083b39f-58d6-4787-8230-40c95b5ed101. As sete migrações foram aplicadas via API com histórico d1_migrations. A instalação nova não recebe administrador por UUID legado; a concessão inicial depende de bootstrap verificado. Worker existente clima-a-dois ainda precisa da build corrigida para develop e de Auth separado.

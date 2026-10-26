@@ -1,6 +1,6 @@
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
-  "name": "clima-a-dois-staging",
+  "name": "clima-a-dois",
   "main": "cloudflare/worker.ts",
   "compatibility_date": "2026-05-15",
   "workers_dev": true,
@@ -11,6 +11,15 @@
     "html_handling": "none",
     "not_found_handling": "none"
   },
-  "d1_databases": [],
-  "observability": { "enabled": true }
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "clima-a-dois-staging",
+      "database_id": "f083b39f-58d6-4787-8230-40c95b5ed101",
+      "migrations_dir": "drizzle"
+    }
+  ],
+  "observability": {
+    "enabled": true
+  }
 }
