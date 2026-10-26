@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-for (const file of ['storage', 'social-game', 'community', 'cloudflare-worker', 'pwa']) {
+for (const file of ['storage', 'social-game', 'community', 'cloudflare-worker', 'pwa', 'invitations']) {
     const result = spawnSync(process.execPath, ['tests/' + file + '.mjs'], { stdio: 'inherit' });
     if (result.status !== 0)
         process.exit(result.status || 1);
