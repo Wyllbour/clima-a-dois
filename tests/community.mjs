@@ -59,6 +59,17 @@ assert.equal((await call('auth', 'e', { action: 'referral-info', code: singleCod
 await social('a', { action: 'request', target: 'e' });
 await social('e', { action: 'accept', target: 'a' });
 assert((await ok('social', 'e')).friends.some(p => p.id === 'b' && p.relationship === 'friends'));
+// Favorites are private, asymmetric and restricted to accepted friends.
+await social('a',{action:'friend-favorite',target:'e',favorite:true});
+assert.equal((await social('a')).friends.find(p=>p.id==='e').favorite,true);
+assert.equal((await social('e')).friends.find(p=>p.id==='a').favorite,false);
+const favoriteProfile=(await ok('social?action=profile&id=e','a')).profile;
+for(const key of ['favorite','favorite_low','favorite_high'])assert.equal(key in favoriteProfile,false);
+assert.equal((await call('social','a',{action:'friend-favorite',target:'f',favorite:true})).status,403);
+assert.equal((await call('social','a',{action:'friend-favorite',target:'e',favorite:'true'})).status,403);
+await social('a',{action:'friend-favorite',target:'e',favorite:false});
+assert.equal((await social('a')).friends.find(p=>p.id==='e').favorite,false);
+await social('a',{action:'friend-favorite',target:'e',favorite:true});
 await social('a', { action: 'request', target: 'c' });
 const cf = (await ok('social', 'a')).coupleRequests[0];
 for (const p of ['b', 'c', 'd'])
@@ -227,6 +238,8 @@ assert.equal((await call('auth', 'a', { action: 'referral-info', code })).status
 assert((await ok('social', 'b')).friends.some(p => p.id === 'e' && p.relationship === 'friends'));
 assert.equal((await ok('community?action=messages&id=' + chat.id, 'a')).messages.length, 1);
 await social('e', { action: 'remove', target: 'a' });
+assert.equal((await call('social','a',{action:'friend-favorite',target:'e',favorite:true})).status,403);
+assert.equal(db.prepare("SELECT COUNT(*) AS n FROM cd_friends WHERE low='a' AND high='e'").get().n,0);
 assert.equal((await call('community?action=messages&id=' + chat.id, 'a')).status, 403);
 assert.equal((await ok('social?action=profile&id=a', 'e')).profile.limited, true);
 console.log('PASS: privacy, shared friendships/referrals, isolated messages, atomic one-view stories, expiry, multiplayer consent/turns/reconnect/ACL, anonymous moderation, catalog and unlink revocation.');

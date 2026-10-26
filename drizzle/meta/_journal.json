@@ -78,6 +78,13 @@
       "when": 1793026479399,
       "tag": "0010_partner_signup",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "6",
+      "when": 1793033685368,
+      "tag": "0011_friend_favorites",
+      "breakpoints": true
     }
   ]
 }
