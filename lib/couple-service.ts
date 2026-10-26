@@ -1,4 +1,4 @@
-import { gameRoute, dailyStatement } from './game-service';
+import { gameRoute, dailyStatement, gameDay } from './game-service';
 import { communityRoute } from './community-service';
 import {isPartnerCode,partnerSignupInfo,preparePartnerSignup,bindPartnerSignup,partnerAdmission} from './partner-signup';
 import { SocialError, socialRoute, referralInfo, prepareReferral, bindReferral, admission, ensureSocial, deleteSocial } from './social-service';
@@ -9,6 +9,7 @@ type Person = { id: string; email: string; email_confirmed_at?: string; user_met
 const cookieAccess = '__Host-clima-access';
 const cookieRefresh = '__Host-clima-refresh';
 const moods = ['boa', 'brava', 'doente', 'cabeca', 'cansada', 'semclima', 'outro', 'triste', 'brigou'];
+const calendarStickers = ['boa','carinhosa','cansada','irritada','linda','cabeca','carente','trabalho','doente','beijavel','apaixonante','sensivel','sapeca','pensativa','engracada','estressada'];
 class Problem extends Error { constructor(public status: number, message: string) { super(message); } }
 function response(body: unknown, status = 200, cookies: string[] = []) {
   const headers = new Headers({ 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
@@ -223,7 +224,7 @@ async function accountRoute(req: Request, env: AppEnv, user: Person) {
       // Personal data is removed; shared notes remain with the former couple.
       await env.DB!.batch([
         env.DB!.prepare('DELETE FROM cd_entries WHERE owner_key IN (?,?)').bind('user:' + user.id, 'legacy:' + user.id),
-        env.DB!.prepare("DELETE FROM cd_entries WHERE author_id=? AND (owner_key LIKE 'perception:%' OR owner_key LIKE 'intimacy:%')").bind(user.id),
+        env.DB!.prepare("DELETE FROM cd_entries WHERE author_id=? AND (owner_key LIKE 'perception:%' OR owner_key LIKE 'intimacy:%' OR owner_key LIKE 'stickers:%')").bind(user.id),
         env.DB!.prepare('DELETE FROM cd_messages WHERE author_id=?').bind(user.id),
         env.DB!.prepare('DELETE FROM cd_profiles WHERE user_id=?').bind(user.id),
         env.DB!.prepare('DELETE FROM entries WHERE user_id IN (SELECT legacy_owner FROM cd_legacy_claims WHERE user_id=?)').bind(user.id),
@@ -240,10 +241,11 @@ async function entriesRoute(req: Request, env: AppEnv, user: Person) {
   const owners: Record<string, string> = { me: 'user:' + user.id, legacy: 'legacy:' + user.id };
   if (couple) {
     owners.us = 'couple:' + couple.id;
+    if (couple.partner) { owners.stickers = 'stickers:' + couple.id + ':' + user.id; owners.partnerStickers = 'stickers:' + couple.id + ':' + couple.partner.user_id; }
     if (couple.partner) { owners.intimacy = 'intimacy:' + couple.id + ':' + user.id; owners.partnerIntimacy = 'intimacy:' + couple.id + ':' + couple.partner.user_id; owners.perception = 'perception:' + couple.id + ':' + user.id; owners.partnerPerception = 'perception:' + couple.id + ':' + couple.partner.user_id; owners.partner = 'user:' + couple.partner.user_id; owners.partnerLegacy = 'legacy:' + couple.partner.user_id; }
   }
   if (req.method === 'GET') {
-    const output: Record<string, Record<string, any>> = { me: {}, partner: {}, us: {}, legacy: {}, partnerLegacy: {}, perception: {}, partnerPerception: {}, intimacy: {}, partnerIntimacy: {}, versions: {} };
+    const output: Record<string, Record<string, any>> = { me: {}, partner: {}, us: {}, legacy: {}, partnerLegacy: {}, perception: {}, partnerPerception: {}, intimacy: {}, partnerIntimacy: {}, stickers: {}, partnerStickers: {}, calendarMeta: {today:gameDay(),timeZone:'America/Campo_Grande'}, versions: {} };
     const statements = Object.entries(owners).map(async ([scope, owner]) => {
       const { results } = await env.DB!.prepare('SELECT date,payload,updated_at,revision FROM cd_entries WHERE owner_key=?').bind(owner).all<{ date: string; payload: string | null; updated_at: string; revision: string }>();
       output.versions[scope] = {};
@@ -253,6 +255,18 @@ async function entriesRoute(req: Request, env: AppEnv, user: Person) {
     return response(output);
   }
   const body = await json(req);
+  if (body.scope === 'stickers') {
+    if (!couple?.partner || body.coupleId !== couple.id) throw new Problem(403, 'O vínculo do casal mudou. Atualize o calendário antes de registrar.');
+    const c = body.changes?.[0];
+    if (!Array.isArray(body.changes) || body.changes.length !== 1 || !c || c.date !== gameDay() || !validDate(c.date) || !c.entry || Object.keys(c.entry).some(k=>k!=='stickers') || !Array.isArray(c.entry.stickers) || c.entry.stickers.length<1 || c.entry.stickers.length>3 || new Set(c.entry.stickers).size!==c.entry.stickers.length || !c.entry.stickers.every((s:unknown)=>typeof s==='string'&&calendarStickers.includes(s)) || !Object.hasOwn(c,'expectedUpdatedAt') || !(c.expectedUpdatedAt===null||typeof c.expectedUpdatedAt==='string')) throw new Problem(400, 'Escolha de 1 a 3 figurinhas para hoje. Dias anteriores ficam fixos no histórico.');
+    // One row per author, couple and day; compare versions and membership at write time.
+    const result = await env.DB!.prepare(`INSERT INTO cd_entries(owner_key,date,payload,updated_at,author_id,revision)
+      SELECT ?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM cd_members a JOIN cd_members b ON a.couple_id=b.couple_id WHERE a.user_id=? AND b.user_id=? AND a.couple_id=?)
+      ON CONFLICT(owner_key,date) DO UPDATE SET payload=excluded.payload,updated_at=excluded.updated_at,revision=excluded.revision WHERE cd_entries.revision=?`)
+      .bind(owners.stickers,c.date,JSON.stringify({stickers:c.entry.stickers}),new Date().toISOString(),user.id,crypto.randomUUID(),user.id,couple.partner.user_id,couple.id,c.expectedUpdatedAt??'__absent__').run();
+    if (!result.meta.changes) throw new Problem(409, 'O registro ou vínculo mudou. Recarregue o registro antes de salvar novamente.');
+    return response({saved:true});
+  }
   if (!['me', 'us', 'legacy', 'perception', 'intimacy'].includes(body.scope) || !owners[body.scope]) throw new Problem(403, 'Você só pode editar seu dia e os registros do casal vinculado.');
   const changes = body.changes;
   if (!Array.isArray(changes) || changes.length > 1000 || !changes.every(c => c && validDate(c.date) && (c.entry === null || validEntry(c.entry)) && (!Object.hasOwn(c, 'expectedUpdatedAt') || c.expectedUpdatedAt === null || typeof c.expectedUpdatedAt === 'string'))) throw new Problem(400, 'Há registros inválidos no formulário ou no backup.');
