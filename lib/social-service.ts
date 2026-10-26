@@ -73,7 +73,7 @@ export async function socialRoute(req:Request,e:Env,u:User){
   if(action==='feed')return feed(e,u.id,offset);
   if(action==='home'){
    const me=await profile(e,u.id,u.id),links=await rows(e,'SELECT * FROM cd_friends WHERE low=? OR high=? ORDER BY created_at DESC LIMIT 200',u.id,u.id),friends=[];
-   for(const f of links){const p=await profile(e,u.id,f.low===u.id?f.high:f.low);if(p)friends.push({...p,source:f.source});}
+   for(const f of links){const p=await profile(e,u.id,f.low===u.id?f.high:f.low);if(p)friends.push({...p,source:f.source,favorite:p.relationship==='friends'&&(f.low===u.id?!!f.favorite_low:!!f.favorite_high)});}
    const rewards=await rows(e,'SELECT * FROM cd_xp WHERE user_id=? ORDER BY created_at DESC LIMIT 100',u.id),refs=await rows(e,'SELECT * FROM cd_referrals WHERE inviter=? ORDER BY created_at DESC LIMIT 100',u.id);
    const referrals=[];for(const r of refs){const p=await profile(e,u.id,r.invitee),friend=await relation(e,u.id,r.invitee);referrals.push({createdAt:r.created_at,name:friend?.status==='accepted'&&p&&!p.limited?p.name:'Cadastro válido',xp:10});}
    const count=(await one(e,'SELECT COUNT(*) AS n FROM cd_referrals WHERE inviter=?',u.id)).n;
@@ -92,6 +92,13 @@ export async function socialRoute(req:Request,e:Env,u:User){
   try{await e.DB!.batch([stmt(e,'UPDATE cd_social SET username=?,bio=?,photo=?,visibility=?,show_couple=?,sex=COALESCE(?,sex) WHERE user_id=?',username,b.bio,photo(b.photo),b.visibility,b.showCouple?1:0,b.sex??null,u.id),stmt(e,'UPDATE cd_profiles SET name=? WHERE user_id=?',b.name.trim(),u.id)]);}catch(error){if(error instanceof SocialError)throw error;fail('Não foi possível salvar. O nome de usuário pode já estar em uso.',409);}return {ok:true};
  }
  if(b.action==='read'){await stmt(e,'UPDATE cd_notifications SET read=1 WHERE user_id=?',u.id).run();return {ok:true};}
+ if(b.action==='friend-favorite'){
+  if(typeof b.target!=='string'||typeof b.favorite!=='boolean'||await blocked(e,u.id,b.target))fail('Amizade indisponível.',403);
+  const f=await relation(e,u.id,b.target);if(!f||f.status!=='accepted'||b.target===u.id)fail('Somente amigos aceitos podem ser favoritos.',403);
+  const column=f.low===u.id?'favorite_low':'favorite_high';
+  const result=await stmt(e,`UPDATE cd_friends SET ${column}=? WHERE low=? AND high=? AND status='accepted'`,b.favorite?1:0,f.low,f.high).run();
+  if(!result.meta.changes)fail('A amizade mudou. Atualize a lista.',409);return {ok:true};
+ }
  if(b.action==='request'){await requirePair(e,u.id);if(await activePair(e,String(b.target)))b.action='couple-request';}
  if(['request','accept','decline','remove','block','unblock'].includes(b.action)){
   const target=String(b.target||'');if(target===u.id||!await one(e,'SELECT 1 FROM cd_social WHERE user_id=?',target))fail('Perfil inválido.');const [low,high]=pair(u.id,target);
