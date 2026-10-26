@@ -51,7 +51,7 @@ $('authForm').onsubmit=async e=>{
 async function initialize(){
  try{account=await request('account');allData=await request('entries');if(!['me','partner','us','legacy'].every(k=>valid(allData[k])))throw Error('Não foi possível carregar o calendário.');
   if(typeof loadSocial==='function')loadSocial();ready=true;document.body.classList.remove('locked');data=allData[scope];updateAccount();render();view(currentView);$('syncStatus').textContent='♡ Calendário sincronizado';
-  if(pendingInvite()&&!account.couple){$('joinCode').value=pendingInvite();openCantinho();$('accountSettings').open=true;$('accountMessage').textContent='Convite de casal recebido. Confira o código e toque em Aceitar convite e vincular.';$('joinForm').scrollIntoView({block:'center'});}
+  if(pendingInvite()&&!account.couple){$('joinCode').value=pendingInvite();await openAccountSettings();$('accountMessage').textContent='Convite de casal recebido. Confira o código e toque em Aceitar convite e vincular.';$('joinForm').scrollIntoView({block:'center'});}
  }catch(error){showLogin(error.status===401||error.status===400?'':error.message);}
 }
 function updateAccount(){
@@ -118,10 +118,10 @@ function openSocialSection(tab){view('settings');setSocialTab(tab);window.scroll
 function openCantinho(){view('settings',document.querySelector('.bottom button:last-child'));$('settingsView').scrollIntoView({behavior:'smooth',block:'start'});}
 async function coupleAction(action,extra={}){
  $('accountMessage').textContent='';try{const result=await request('account','POST',{action,...extra});
-  if(action==='invite'){invite=result;$('inviteResult').hidden=false;$('inviteCode').textContent=result.code;$('inviteExpiry').textContent='Válido até '+new Date(result.expiresAt).toLocaleDateString('pt-BR')+'. Gerar outro cancela este código.';openCantinho();return;}
+  if(action==='invite'){invite=result;$('inviteResult').hidden=false;$('inviteCode').textContent=result.code;$('inviteExpiry').textContent='Válido até '+new Date(result.expiresAt).toLocaleDateString('pt-BR')+'. Gerar outro cancela este código.';await openAccountSettings();return;}
   if(action==='revoke-invite'){$('inviteResult').hidden=true;invite=null;toast('Convite cancelado.');return;}
   account=result;if(action==='join'){clearInvite();$('joinCode').value='';toast('Vocês estão conectados! ♡');}await refreshShared();
-  if(action==='create'){openCantinho();await coupleAction('invite');}
+  if(action==='create')await coupleAction('invite');
  }catch(error){$('accountMessage').textContent=error.message;toast(error.message);}
 }
 $('nameForm').onsubmit=e=>{e.preventDefault();coupleAction('name',{name:$('profileName').value});};
