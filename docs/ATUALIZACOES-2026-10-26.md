@@ -15,6 +15,8 @@ Implementação sobre `develop` (`370fa50222289e73d954a2bd88fb98bb084140b5`), em
 
 ## API e dados
 
+Atualização visual adicional: login baseado na referência “Login Romântico em Tons Pastel”, com identidade rosa, corações, formulário em cartão, botões de convite, recuperação e alternância acessível de visibilidade da senha. Entrada permanece por e-mail, conforme o provedor existente; a imagem não introduz suporte fictício a login por nome de usuário. Conferidos no navegador os modos login, cadastro por convite, recuperação e o retorno da senha ao modo oculto ao trocar de fluxo, em desktop e largura de 390px. Empacotamento e sintaxe passaram após a mudança.
+
 Novo endpoint autenticado: `/api/community`, com os mesmos cookies HttpOnly e verificação de origem do aplicativo.
 
 | Área | GET | POST |

@@ -29,11 +29,12 @@ function showLogin(message=''){
 }
 function authMode(mode){
  authState=mode;if($('referralWrap')){$('referralWrap').hidden=mode!=='signup';$('referralCode').required=mode==='signup';$('authAdult').required=mode==='signup';}$('authError').textContent='';const signup=mode==='signup',recover=mode==='recover',reset=mode==='set-password';
- $('authTitle').textContent=signup?'Começa com você.':recover?'Vamos recuperar seu acesso.':reset?'Escolha sua nova senha.':'Um cantinho para vocês.';
- $('authSubtitle').textContent=signup?'Crie sua conta. Depois, conecte seu par com um convite.':recover?'Enviaremos as instruções para o e-mail da sua conta.':reset?'Use pelo menos 6 caracteres.':'Cada pessoa tem seu acesso e vocês compartilham a história.';
+ $('authTitle').textContent=signup?'Começa com você.':recover?'Vamos recuperar seu acesso.':reset?'Escolha sua nova senha.':'Entre para continuar vivendo momentos especiais.';
+ if(mode==='login')$('authTitle').innerHTML='Entre para<br>continuar vivendo<br><em>momentos especiais.</em>';$('authScreen').dataset.mode=mode;$('authFirstAccess').hidden=mode!=='login';$('authInviteHint').hidden=mode!=='login';$('authPassword').type='password';$('authPasswordToggle').setAttribute('aria-label','Mostrar senha');$('authPasswordToggle').setAttribute('aria-pressed','false');
+ $('authSubtitle').textContent=signup?'Use um código de convite válido para criar sua conta individual.':recover?'Enviaremos as instruções para o e-mail da sua conta.':reset?'Use pelo menos 6 caracteres.':'Conecte-se, converse, compartilhe e faça o seu Clima a Dois ainda mais especial. 💕';
  $('authNameWrap').hidden=!signup;$('authName').required=signup;$('authEmailWrap').hidden=reset;$('authEmail').required=!reset;
- $('authPasswordWrap').hidden=recover;$('authPassword').required=!recover;$('authPassword').minLength=signup||reset?6:1;$('authPassword').placeholder=signup||reset?'Mínimo de 6 caracteres':'Sua senha';$('authPassword').autocomplete=signup||reset?'new-password':'current-password';
- $('authSubmit').textContent=signup?'Criar minha conta':recover?'Enviar instruções':reset?'Salvar nova senha':'Entrar';$('signupLink').hidden=signup||reset;$('loginLink').hidden=mode==='login';$('recoverLink').hidden=recover||reset;
+ $('authPasswordWrap').hidden=recover;$('authPassword').required=!recover;$('authPassword').minLength=signup||reset?6:1;$('authPassword').placeholder=signup||reset?'Mínimo de 6 caracteres':'Senha';$('authPassword').autocomplete=signup||reset?'new-password':'current-password';
+ $('authSubmitLabel').textContent=signup?'Criar minha conta':recover?'Enviar instruções':reset?'Salvar nova senha':'Entrar';$('signupLink').hidden=signup||reset;$('loginLink').hidden=mode==='login';$('recoverLink').hidden=recover||reset;
 }
 $('authForm').onsubmit=async e=>{
  e.preventDefault();const button=$('authSubmit');button.disabled=true;$('authError').textContent='';
@@ -47,7 +48,7 @@ async function initialize(){
  try{account=await request('account');allData=await request('entries');if(!['me','partner','us','legacy'].every(k=>valid(allData[k])))throw Error('Não foi possível carregar o calendário.');
   if(typeof loadSocial==='function')loadSocial();ready=true;document.body.classList.remove('locked');data=allData[scope];updateAccount();render();view(currentView);$('syncStatus').textContent='♡ Calendário sincronizado';
   if(pendingInvite()&&!account.couple){$('joinCode').value=pendingInvite();openCantinho();$('accountMessage').textContent='Convite recebido. Confira o código e toque em Aceitar convite e vincular.';}
- }catch(error){showLogin(error.status===401||error.status===400?'Entre na sua conta para continuar.':error.message);}
+ }catch(error){showLogin(error.status===401||error.status===400?'':error.message);}
 }
 function updateAccount(){
  $('accountName').textContent=account.user.name;$('accountEmail').textContent=account.user.email;if(document.activeElement!==$('profileName'))$('profileName').value=account.user.name;
@@ -179,3 +180,5 @@ function updateChatContact(){const p=account?.couple?.partner,name=p?.name||'Seu
 function filterChatConversation(){const match=!!account?.couple?.partner&&$('chatPartnerListName').textContent.toLowerCase().includes($('chatSearch').value.trim().toLowerCase());$('partnerConversation').hidden=!match;$('chatSearchEmpty').hidden=match;$('chatSearchEmpty').textContent='Nenhuma conversa encontrada.';}
 function openPartnerChat(){$('chatView').classList.add('chat-open');refreshChat();}
 function closePartnerChat(){$('chatView').classList.remove('chat-open');}
+
+$('authPasswordToggle').onclick=()=>{const visible=$('authPassword').type==='password';$('authPassword').type=visible?'text':'password';$('authPasswordToggle').setAttribute('aria-label',visible?'Ocultar senha':'Mostrar senha');$('authPasswordToggle').setAttribute('aria-pressed',String(visible));};
