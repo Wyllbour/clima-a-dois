@@ -1,3 +1,4 @@
+import { isPartnerCode, partnerInviteInfo, reservePartnerAdmission, admitPartner } from './partner-admission';
 import { gameRoute, dailyStatement } from './game-service';
 import { communityRoute } from './community-service';
 import { SocialError, socialRoute, referralInfo, prepareReferral, bindReferral, admission, ensureSocial, deleteSocial } from './social-service';
@@ -63,6 +64,7 @@ async function person(req: Request, env: AppEnv): Promise<Person> {
   if (!user.id || !user.email || !user.email_confirmed_at) throw new Problem(401, 'Confirme seu e-mail e entre novamente.');
   const deleted = await env.DB!.prepare('SELECT user_id FROM cd_deleted_accounts WHERE user_id = ?').bind(user.id).all();
   if (deleted.results.length) throw new Problem(403, 'Esta conta foi encerrada no Clima a Dois.');
+  await admitPartner(env,user);
   await admission(env,user);
   await profile(env,user);
   await ensureSocial(env,user);
@@ -123,7 +125,7 @@ async function authRoute(req: Request, env: AppEnv) {
     if (count.results[0].hits > (action === 'signup' ? 10 : 30)) throw new Problem(429, 'Muitas tentativas. Aguarde 15 minutos.');
     await env.DB!.prepare('DELETE FROM cd_rate_limits WHERE expires_at < ?').bind(Date.now()).run();
   }
-  if (action === 'referral-info') { const inviter=await referralInfo(env,body.code);return response({name:inviter.name}); }
+  if (action === 'referral-info') { if(isPartnerCode(body.code)){const info=await partnerInviteInfo(env,body.code);return response({name:info.name,type:info.type});} const inviter=await referralInfo(env,body.code);return response({name:inviter.name,type:'friend'}); }
   if (action === 'logout') {
     const token = cookie(req, cookieAccess);
     if (token) { try { await authFetch(env, 'logout?scope=local', 'POST', {}, token); } catch { /* clear local cookies even for expired sessions */ } }
@@ -155,10 +157,13 @@ async function authRoute(req: Request, env: AppEnv) {
   }
   if (typeof body.password !== 'string' || body.password.length > 128 || body.password.length < (action === 'signup' ? 6 : 1)) throw new Problem(400, 'Use uma senha entre 6 e 128 caracteres.');
   if(action==='signup'&&body.adult!==true)throw new Problem(400,'Confirme que tem 18 anos ou mais.');
-  const referral=action==='signup'?await prepareReferral(env,email,body.referralCode):null;
+  const partnerCode=isPartnerCode(body.referralCode)?body.referralCode:isPartnerCode(body.partnerInvite)?body.partnerInvite:null;
+  const partnerAdmission=(action==='signup'||action==='login')&&partnerCode?await partnerInviteInfo(env,partnerCode):null;
+  const referral=action==='signup'&&!partnerAdmission?await prepareReferral(env,email,body.referralCode):null;
   const session = await authFetch(env, action === 'signup' ? 'signup?redirect_to=' + redirect : 'token?grant_type=password', 'POST', { email, password: body.password, ...(action === 'signup' ? { data: { name: String(body.name || '').trim().slice(0, 60) } } : {}) });
+  if(partnerAdmission){const id=session.user?.id||session.id;if(!id)throw new Problem(400,'Não foi possível concluir o cadastro. Tente entrar na conta existente.');if(session.access_token){const verified=await authFetch(env,'user','GET',undefined,session.access_token);await reservePartnerAdmission(env,partnerAdmission,verified);}else await reservePartnerAdmission(env,partnerAdmission,{id,email});}
   if(referral){const id=session.user?.id||session.id;if(!id)throw new Problem(400,'Não foi possível concluir o cadastro. Tente entrar ou recuperar sua conta.');await bindReferral(env,referral,id);}
-  return session.access_token ? response({ ok: true }, 200, sessionCookies(session)) : response({ confirmation: true, message: 'Confira seu e-mail para confirmar o cadastro. Depois volte aqui e entre.' });
+  return session.access_token ? response({ ok: true, created:action==='signup', inviteType:partnerAdmission?'partner':'friend' }, 200, sessionCookies(session)) : response({ confirmation: true, inviteType:partnerAdmission?'partner':'friend', message: 'Solicitação de cadastro recebida. Confira seu e-mail para confirmar a conta e depois entre. Se já possui conta, use Entrar.' });
 }
 async function accountRoute(req: Request, env: AppEnv, user: Person) {
   if (req.method === 'GET') return response(await accountState(req, env, user));
@@ -197,6 +202,7 @@ async function accountRoute(req: Request, env: AppEnv, user: Person) {
       const result = await env.DB!.batch([
         env.DB!.prepare("INSERT INTO cd_members (user_id,couple_id,slot) SELECT ?,couple_id,'partner' FROM cd_invites WHERE code_hash=? AND expires_at>? AND EXISTS(SELECT 1 FROM cd_members m WHERE m.couple_id=cd_invites.couple_id AND m.slot='owner')").bind(user.id, hash, Date.now()),
         env.DB!.prepare('DELETE FROM cd_invites WHERE couple_id=? AND EXISTS(SELECT 1 FROM cd_members WHERE user_id=? AND couple_id=?)').bind(invitation.couple_id, user.id, invitation.couple_id),
+        env.DB!.prepare('DELETE FROM cd_partner_admissions WHERE user_id=?').bind(user.id),
       ]);
       if (!result[0].meta.changes) throw new Error('Consumed invite');
     } catch { throw new Problem(409, 'Esse convite já foi usado ou o casal está completo.'); }
@@ -217,6 +223,7 @@ async function accountRoute(req: Request, env: AppEnv, user: Person) {
         env.DB!.prepare("DELETE FROM cd_entries WHERE author_id=? AND (owner_key LIKE 'perception:%' OR owner_key LIKE 'intimacy:%')").bind(user.id),
         env.DB!.prepare('DELETE FROM cd_messages WHERE author_id=?').bind(user.id),
         env.DB!.prepare('DELETE FROM cd_profiles WHERE user_id=?').bind(user.id),
+        env.DB!.prepare('DELETE FROM cd_partner_admissions WHERE user_id=?').bind(user.id),
         env.DB!.prepare('DELETE FROM entries WHERE user_id IN (SELECT legacy_owner FROM cd_legacy_claims WHERE user_id=?)').bind(user.id),
         env.DB!.prepare('INSERT INTO cd_deleted_accounts (user_id) VALUES (?) ON CONFLICT(user_id) DO NOTHING').bind(user.id),
       ]);
@@ -318,3 +325,4 @@ export async function handleApp(req: Request, env: AppEnv, route: 'auth' | 'acco
     return response({ error: 'Não foi possível concluir agora. Tente novamente.' }, 500);
   }
 }
+

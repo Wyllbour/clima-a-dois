@@ -1,6 +1,6 @@
 let socialState=null,socialPhoto='',socialTab='home',socialSearchOffset=0,socialFeedOffset=0,socialRankOffset=0,socialLoading=false;
-if(/^CLIMA-[A-Z0-9]{8}$/i.test(referralFromLink)){$('referralCode').value=referralFromLink.toUpperCase();authMode('signup');checkReferral();}else referralFromLink='';
-async function checkReferral(){const code=$('referralCode').value.trim().toUpperCase();$('referralInviter').textContent='Conferindo convite…';try{const r=await request('auth','POST',{action:'referral-info',code});if($('referralCode').value.trim().toUpperCase()===code)$('referralInviter').textContent=r.name+' está convidando você. Vocês serão amigos após o cadastro.';}catch(e){$('referralInviter').textContent=e.message;}}
+if(/^(CLIMA-[A-Z0-9]{8}|[A-Z2-9]{10})$/i.test(referralFromLink)){$('referralCode').value=referralFromLink.toUpperCase();authMode('signup');checkReferral();}else referralFromLink='';
+async function checkReferral(){const code=$('referralCode').value.trim().toUpperCase();$('referralInviter').textContent='Conferindo convite…';try{const r=await request('auth','POST',{action:'referral-info',code});if($('referralCode').value.trim().toUpperCase()===code)$('referralInviter').textContent=r.name+(r.type==='partner'?' está convidando você para vincular o casal. Crie sua conta ou entre e depois aceite o vínculo.':' está convidando você. Vocês serão amigos após o cadastro.');}catch(e){$('referralInviter').textContent=e.message;}}
 function clearSocial(){socialState=null;socialPhoto='';for(const id of ['socialFriends','socialFeed','socialNotifications','socialPublicContent','socialResults'])$(id).textContent='';$('socialPublicProfile').close();$('socialCrop').close();}
 const socialAvatar=p=>p.photo?'<img class="social-avatar" src="'+esc(p.photo)+'" alt="Foto de '+esc(p.name)+'">':'<span class="social-avatar" aria-hidden="true">'+esc((p.name||'?').slice(0,1))+'</span>';
 const socialButton=(label,action,id='',extra='')=>'<button class="outline" data-social-action="'+action+'" data-id="'+esc(id)+'" '+extra+'>'+label+'</button>';
@@ -48,3 +48,4 @@ async function loadCantinhoXp(){try{const r=await request('game');if(account?.co
 function openAccountSettings(){$('accountSettings').open=true;$('accountSettings').scrollIntoView({behavior:'smooth'});}
 function openProfilePrivacy(){setSocialTab('profile');$('socialPrivacy').scrollIntoView({behavior:'smooth',block:'center'});$('socialPrivacy').focus();}
 function openReferrals(){setSocialTab('invite');$('referralTotals').scrollIntoView({behavior:'smooth',block:'center'});}
+
