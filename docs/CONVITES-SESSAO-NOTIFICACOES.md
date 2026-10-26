@@ -45,3 +45,7 @@ Para interromper push sem alterar dados: remover o cron por minuto e desativar a
 - [Sessões Supabase](https://supabase.com/docs/guides/auth/sessions)
 - [Web Push no iPhone/iPad — WebKit](https://webkit.org/blog/13878/web-push-for-web-apps-on-ios-and-ipados/)
 - [Biblioteca WebCrypto Web Push](https://github.com/block65/webcrypto-web-push)
+
+## Correção após o primeiro teste de iPhone
+
+O primeiro teste físico ficou na central, sem envio ao aparelho. O runtime Cloudflare rejeita `fetch(..., { redirect: "error" })` antes da chamada externa. Os testes Node anteriores não reproduziam essa restrição. O envio agora usa `redirect: "manual"`; respostas de redirecionamento são rejeitadas sem seguir outra origem. Uma nova suíte executa o serviço real no workerd/Miniflare, verifica criptografia e aceitação 201 com destinatário fictício, deduplicação e ausência de redirecionamento. Um teste com endpoint fictício da Apple também confirmou que o pedido passa a alcançar o serviço (400 esperado para a assinatura fictícia), em vez de lançar a exceção local. Logs futuros incluem apenas o código HTTP ou nome da exceção, sem assinatura, endereço do aparelho ou credenciais. O recebimento físico continua sujeito a novo teste do usuário.

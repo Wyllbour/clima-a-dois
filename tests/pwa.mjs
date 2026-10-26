@@ -34,3 +34,14 @@ for (const icon of manifest.icons) {
 assert(readFileSync('public/index.html', 'utf8').includes('/pwa.js'));
 assert(!readFileSync('public/pwa.js', 'utf8').includes('Notification.requestPermission'));
 console.log('PASS: PWA manifest and PNG dimensions, cache limited to versioned public icons, credentials omitted, private APIs/HTML/invitation URLs never intercepted.');
+
+// A requested device test must show a system notification even while the app is visible.
+const pushEvents={},shown=[],forwarded=[];let visible=true,systemTest=true,allowedDelivery=true;
+const pushScope={location:{origin:'https://app.test'},navigator:{},addEventListener:(name,fn)=>pushEvents[name]=fn,clients:{matchAll:async()=>visible?[{visibilityState:'visible',focused:true,postMessage:n=>forwarded.push(n)}]:[]},registration:{showNotification:async(title,options)=>shown.push({title,options})}};
+runInNewContext(readFileSync('public/sw.js','utf8'),{self:pushScope,caches,URL,Request,fetch:async()=>new Response(JSON.stringify({title:'Clima a Dois',body:'Teste solicitado.',systemTest,deliveryId:'synthetic-delivery',eventId:'synthetic-event',tag:'synthetic-tag'}),{status:allowedDelivery?200:404})});
+async function receive(){let pending;pushEvents.push({data:{json:()=>({deliveryId:'synthetic-delivery'})},waitUntil:p=>pending=p});await pending;}
+await receive();assert.equal(shown.length,1);assert.equal(forwarded.length,0,'System test is not replaced with an in-app toast');
+systemTest=false;await receive();assert.equal(shown.length,1);assert.equal(forwarded.length,1);
+visible=false;await receive();assert.equal(shown.length,2,'Background delivery uses system notification');
+allowedDelivery=false;await receive();assert.equal(shown.length,2,'Revoked or unauthorized deliveries are not displayed');
+console.log('PASS: system-test notification appears with app visible; normal foreground, background and revoked delivery paths remain separate.');
