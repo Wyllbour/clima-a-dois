@@ -26,7 +26,10 @@
   const publicButton=document.createElement('button');publicButton.type='button';publicButton.className='profile-public';publicButton.innerHTML=icon('eye')+'<span>Ver perfil público</span><b aria-hidden="true">›</b>';publicButton.onclick=()=>{if(account)openSocialProfile(account.user.id);};main.append(publicButton);
   const additional=document.createElement('details');additional.className='profile-additional';additional.innerHTML='<summary>Foto do casal e conquistas</summary>';
   for(const node of [...pane.children])if(node!==hero&&node!==form)additional.append(node);pane.append(additional);
-  function sync(){email.value=account?.user.email||'';if(socialState?.me){const value=socialState.me.sex||'undisclosed';sex.querySelectorAll('input').forEach(x=>x.checked=x.value===value);}}
+  const accountSettings=$('accountSettings');accountSettings.classList.add('profile-account-settings');pane.append(accountSettings);
+  $('nameForm').hidden=true;$('accountName').closest('.settings-hero').hidden=true;
+  const createCouple=document.createElement('button');createCouple.id='profileCreateCouple';createCouple.type='button';createCouple.className='primary';createCouple.textContent='Gerar convite para meu par';createCouple.onclick=()=>coupleAction('create');$('coupleStatus').after(createCouple);
+  function sync(){email.value=account?.user.email||'';createCouple.hidden=!!account?.couple;if(socialState?.me){const value=socialState.me.sex||'undisclosed';sex.querySelectorAll('input').forEach(x=>x.checked=x.value===value);}}
   const load=loadSocial;loadSocial=async function(silent=false){const busy=socialLoading;await load(silent);if(!busy&&!silent)sync();};
   const tab=setSocialTab;setSocialTab=async function(name){await tab(name);document.body.classList.toggle('in-profile',currentView==='settings'&&name==='profile');if(name==='profile')sync();};
   const oldView=view;view=function(name,button){oldView(name,button);document.body.classList.toggle('in-profile',name==='settings'&&socialTab==='profile');};
