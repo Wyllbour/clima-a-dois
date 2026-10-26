@@ -1,3 +1,4 @@
+import {notificationsRoute} from './notification-service';
 import {checkSession,establishSession,revokeSession,SessionError,clearDeviceCookie} from './app-sessions';
 import {pushRoute,type PushEnv} from './push-service';
 import { gameRoute, dailyStatement, gameDay } from './game-service';
@@ -340,11 +341,12 @@ async function chatRoute(req: Request, env: AppEnv, user: Person) {
   if(!saved.meta.changes)throw new Problem(409,'O vínculo mudou. Sua mensagem não foi enviada.');
   return response({sent:true});
 }
-export async function handleApp(req: Request, env: AppEnv, route: 'auth' | 'account' | 'entries' | 'chat' | 'social' | 'game' | 'community' | 'push') {
+export async function handleApp(req: Request, env: AppEnv, route: 'auth' | 'account' | 'entries' | 'chat' | 'social' | 'game' | 'community' | 'push' | 'notifications') {
   try {
     if (!env.DB) throw new Problem(503, 'Armazenamento indisponível.');
     if (route === 'auth') return await authRoute(req, env);
     const user = await person(req, env);
+    if (route === 'notifications')return response(await notificationsRoute(req,env,user));
     if (route === 'push') {const result=await pushRoute(req,env,user);return response(result.body,200,result.cookies||[]);}
     if (route === 'game') return response(await gameRoute(req,env,user));
     if (route === 'community') return response(await communityRoute(req,env,user));

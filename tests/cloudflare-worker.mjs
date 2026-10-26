@@ -11,6 +11,7 @@ const call=(path,method='GET',extra={})=>worker.fetch(new Request('https://stagi
 assert.equal((await call('/')).headers.get('Cache-Control'),'no-store');
 await call('/cadastro?convite=CLIMA-TEST1234');
 assert.equal(seen.at(-1).pathname,'/index.html');assert.equal(seen.at(-1).searchParams.get('convite'),'CLIMA-TEST1234');
+await call('/notificacoes');assert.equal(seen.at(-1).pathname,'/index.html');await call('/notificacoes/');assert.equal(seen.at(-1).pathname,'/index.html');assert.equal((await call('/api/notifications','GET',{DB:{}})).status,401);
 await call('/social.js');assert.equal(seen.at(-1).pathname,'/social.js');
 assert.equal((await call('/api/not-real')).status,404);
 assert.equal((await call('/api/auth')).status,405);

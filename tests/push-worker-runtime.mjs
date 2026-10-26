@@ -33,6 +33,7 @@ try{
  'CREATE TABLE cd_notifications(id TEXT PRIMARY KEY,user_id TEXT,actor TEXT,kind TEXT,context TEXT,entity_id TEXT,created_at INTEGER,read INTEGER)',
  'CREATE TABLE cd_push_events(id TEXT PRIMARY KEY,user_id TEXT,created_at INTEGER)',
  'CREATE TABLE cd_push_deliveries(id TEXT PRIMARY KEY,event_id TEXT,subscription_id TEXT,status TEXT,attempts INTEGER DEFAULT 0,next_at INTEGER,UNIQUE(event_id,subscription_id))',
+ 'CREATE TABLE cd_game_preferences(user_id TEXT,notifications INTEGER)',
  'CREATE TABLE cd_push_preferences(user_id TEXT,preferences TEXT)',
  'CREATE TABLE cd_push_presence(session_id TEXT,user_id TEXT,context TEXT,seen_at INTEGER)',
  'CREATE TABLE cd_push_mutes(user_id TEXT,context TEXT)',

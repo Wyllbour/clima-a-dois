@@ -4,7 +4,7 @@ import { handleApp, type AppEnv } from '../lib/couple-service';
 export type StagingEnv = AppEnv & { ASSETS: { fetch(request: Request): Promise<Response> } };
 const methods: Record<string, string[]> = {
   auth: ['POST'], account: ['GET', 'POST'], entries: ['GET', 'PATCH'],
-  chat: ['GET', 'POST'], social: ['GET', 'POST'], game: ['GET', 'POST'], community: ['GET', 'POST'], push: ['GET','POST'],
+  chat: ['GET', 'POST'], social: ['GET', 'POST'], game: ['GET', 'POST'], community: ['GET', 'POST'], push: ['GET','POST'], notifications:['GET','POST'],
 };
 function json(body: unknown, status: number, extra: Record<string, string> = {}) {
   return new Response(JSON.stringify(body), { status, headers: {
@@ -41,7 +41,7 @@ export default {
       } catch { return json({ status: 'schema_required' }, 503); }
     }
     if (!['GET', 'HEAD'].includes(request.method)) return json({ error: 'Método não permitido.' }, 405, { Allow: 'GET, HEAD' });
-    const shell = ['/', '/cadastro', '/cadastro/', '/index.html', '/login', '/feed'].includes(url.pathname);
+    const shell = ['/', '/cadastro', '/cadastro/', '/index.html', '/login', '/feed', '/notificacoes', '/notificacoes/'].includes(url.pathname);
     if (shell) url.pathname = '/index.html';
     const result = await env.ASSETS.fetch(new Request(url, request));
     const response = new Response(result.body, result);
