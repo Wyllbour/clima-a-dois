@@ -1,4 +1,4 @@
-let referralFromLink=new URLSearchParams(location.search).get('convite')||'';if(!/^CLIMA-[A-Z0-9]{8}$/i.test(referralFromLink))referralFromLink='';
+let referralFromLink=new URLSearchParams(location.search).get('convite')||'';if(!/^(CLIMA-[A-Z0-9]{8}|[A-Z2-9]{10})$/i.test(referralFromLink))referralFromLink='';
 const types=[['boa','☀️','De boa','#e6ae45'],['brava','🌩️','Irritado(a)','#d87694'],['doente','🤒','Doente','#6ca99c'],['cabeca','🤕','Dor de cabeça','#a68acc'],['cansada','😴','Cansado(a)','#8d9fce'],['semclima','☁️','Sem clima','#a9b8bb'],['outro','💬','Outro motivo','#c7b59c'],['triste','😢','Triste','#819bc7'],['brigou','💢','Brigou comigo','#c86c7e']];
 const moodBg={boa:'#fff0d5',brava:'#fbe0e9',doente:'#e2f3ed',cabeca:'#eee5fb',cansada:'#e7ebfc',semclima:'#eef0f7',outro:'#f5e7f0',triste:'#e5edfa',brigou:'#fbe0e6'};
 const $=id=>document.getElementById(id),editor={open:false,close(){this.open=false;view('calendar');},showModal(){this.open=true;view('register');}};
@@ -23,7 +23,7 @@ async function request(path,method='GET',body,retry=true){
  if(!r.ok){const error=Error(value.error||'Não foi possível concluir. Tente novamente.');error.status=r.status;throw error;}return value;
 }
 function pendingInvite(){try{return sessionStorage.getItem('clima-invite')||'';}catch{return '';}}
-function clearInvite(){try{sessionStorage.removeItem('clima-invite');}catch{}}
+function clearInvite(){try{sessionStorage.removeItem('clima-invite');}catch{}if(/^[A-Z2-9]{10}$/i.test(referralFromLink))referralFromLink='';if(/^[A-Z2-9]{10}$/i.test($('referralCode').value))$('referralCode').value='';}
 function showLogin(message=''){
  ready=false;account=null;currentView='feed';allData=emptyData();data={};invite=null;if(typeof lockIntimacy==='function')lockIntimacy();chatCouple=null;chatSignature='';pendingChat=null;$('chatMessages').textContent='';$('chatText').value='';editor.open=false;$('notes').value='';$('history').textContent='';$('dayDetail').textContent='';$('accountEmail').textContent='';$('profileName').value='';$('inviteResult').hidden=true;document.body.classList.add('locked');authMode(typeof referralFromLink!=='undefined'&&referralFromLink?'signup':'login');if(typeof clearSocial==='function')clearSocial();$('authError').textContent=message;$('inviteNotice').hidden=!pendingInvite();
 }
@@ -38,10 +38,11 @@ function authMode(mode){
 }
 $('authForm').onsubmit=async e=>{
  e.preventDefault();const button=$('authSubmit');button.disabled=true;$('authError').textContent='';
- try{const result=await request('auth','POST',{action:authState,name:$('authName').value,email:$('authEmail').value,password:$('authPassword').value,referralCode:$('referralCode').value.trim().toUpperCase(),adult:$('authAdult').checked});
+ try{const result=await request('auth','POST',{action:authState,name:$('authName').value,email:$('authEmail').value,password:$('authPassword').value,referralCode:$('referralCode').value.trim().toUpperCase(),adult:$('authAdult').checked,partnerInvite:pendingInvite()});
+  if(result.inviteType==='partner'){try{sessionStorage.setItem('clima-invite',$('referralCode').value.trim().toUpperCase()||pendingInvite());}catch{}}
   if(result.confirmation){authMode('login');$('authError').textContent=result.message+' Use a opção Entrar após confirmar. Não é preciso criar a conta novamente.';$('authPassword').value='';}
   else if(authState==='recover'){$('authError').textContent=result.message;$('authPassword').value='';}
-  else{$('authPassword').value='';await initialize();}
+  else{$('authPassword').value='';await initialize();if(result.created&&ready)toast('Conta criada com sucesso!'+(result.inviteType==='partner'?' Agora aceite o convite para vincular seu par.':''));}
  }catch(error){$('authError').textContent=error.name==='TimeoutError'?'A conexão demorou. Tente novamente.':error.message;}finally{button.disabled=false;}
 };
 async function initialize(){
@@ -182,3 +183,4 @@ function openPartnerChat(){$('chatView').classList.add('chat-open');refreshChat(
 function closePartnerChat(){$('chatView').classList.remove('chat-open');}
 
 $('authPasswordToggle').onclick=()=>{const visible=$('authPassword').type==='password';$('authPassword').type=visible?'text':'password';$('authPasswordToggle').setAttribute('aria-label',visible?'Ocultar senha':'Mostrar senha');$('authPasswordToggle').setAttribute('aria-pressed',String(visible));};
+
