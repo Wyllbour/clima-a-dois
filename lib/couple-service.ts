@@ -1,3 +1,4 @@
+import {universePhaseA,privateAreaStatus,privateAreaDenied,type UniverseEnv} from './universe-policy';
 import {notificationsRoute} from './notification-service';
 import {privateGamesRoute,invalidatePrivateRooms,type GamesEnv} from './private-games-service';
 import {GameError} from './private-games/engine';
@@ -10,7 +11,7 @@ import {isPartnerCode,partnerSignupInfo,preparePartnerSignup,bindPartnerSignup,p
 import { SocialError, socialRoute, referralInfo, prepareReferral, bindReferral, admission, ensureSocial, deleteSocial } from './social-service';
 // The browser talks only to this origin. Supabase owns credentials and sessions;
 // D1 owns application data and authorizes every calendar operation.
-export type AppEnv = { DB?: D1Database; SUPABASE_URL?: string; SUPABASE_PUBLISHABLE_KEY?: string } & PushEnv & GamesEnv;
+export type AppEnv = { DB?: D1Database; SUPABASE_URL?: string; SUPABASE_PUBLISHABLE_KEY?: string } & PushEnv & GamesEnv & UniverseEnv;
 type Person = { id: string; email: string; email_confirmed_at?: string; user_metadata?: { name?: string } };
 const cookieAccess = '__Host-clima-access';
 const cookieRefresh = '__Host-clima-refresh';
@@ -261,7 +262,11 @@ async function entriesRoute(req: Request, env: AppEnv, user: Person) {
   if (couple) {
     owners.us = 'couple:' + couple.id;
     if (couple.partner) { owners.stickers = 'stickers:' + couple.id + ':' + user.id; owners.partnerStickers = 'stickers:' + couple.id + ':' + couple.partner.user_id; }
-    if (couple.partner) { owners.intimacy = 'intimacy:' + couple.id + ':' + user.id; owners.partnerIntimacy = 'intimacy:' + couple.id + ':' + couple.partner.user_id; owners.perception = 'perception:' + couple.id + ':' + user.id; owners.partnerPerception = 'perception:' + couple.id + ':' + couple.partner.user_id; owners.partner = 'user:' + couple.partner.user_id; owners.partnerLegacy = 'legacy:' + couple.partner.user_id; }
+    if (couple.partner) {
+      owners.perception = 'perception:' + couple.id + ':' + user.id; owners.partnerPerception = 'perception:' + couple.id + ':' + couple.partner.user_id;
+      owners.partner = 'user:' + couple.partner.user_id; owners.partnerLegacy = 'legacy:' + couple.partner.user_id;
+      if(!universePhaseA(env)){owners.intimacy='intimacy:'+couple.id+':'+user.id;owners.partnerIntimacy='intimacy:'+couple.id+':'+couple.partner.user_id;}
+    }
   }
   if (req.method === 'GET') {
     const output: Record<string, Record<string, any>> = { me: {}, partner: {}, us: {}, legacy: {}, partnerLegacy: {}, perception: {}, partnerPerception: {}, intimacy: {}, partnerIntimacy: {}, stickers: {}, partnerStickers: {}, calendarMeta: {today:gameDay(),timeZone:'America/Campo_Grande'}, versions: {} };
@@ -274,6 +279,7 @@ async function entriesRoute(req: Request, env: AppEnv, user: Person) {
     return response(output);
   }
   const body = await json(req);
+  if(body.scope==='intimacy' && universePhaseA(env))return privateAreaDenied();
   if (body.scope === 'stickers') {
     if (!couple?.partner || body.coupleId !== couple.id) throw new Problem(403, 'O vínculo do casal mudou. Atualize o calendário antes de registrar.');
     const c = body.changes?.[0];
@@ -344,11 +350,14 @@ async function chatRoute(req: Request, env: AppEnv, user: Person) {
   if(!saved.meta.changes)throw new Problem(409,'O vínculo mudou. Sua mensagem não foi enviada.');
   return response({sent:true});
 }
-export async function handleApp(req: Request, env: AppEnv, route: 'auth' | 'account' | 'entries' | 'chat' | 'social' | 'game' | 'community' | 'push' | 'notifications' | 'private-games') {
+export async function handleApp(req: Request, env: AppEnv, route: 'auth' | 'account' | 'entries' | 'chat' | 'social' | 'game' | 'community' | 'push' | 'notifications' | 'private-games' | 'universo') {
   try {
     if (!env.DB) throw new Problem(503, 'Armazenamento indisponível.');
     if (route === 'auth') return await authRoute(req, env);
     const user = await person(req, env);
+    if(route==='universo')return response({privateArea:privateAreaStatus});
+    if(route==='private-games' && universePhaseA(env))return privateAreaDenied();
+    if(route==='game' && universePhaseA(env) && !(req.method==='GET' && new URL(req.url).searchParams.get('action')==='summary'))return privateAreaDenied();
     if(route==='private-games'){
       const url=new URL(req.url);if((req.method==='POST'||req.headers.get('upgrade'))&&req.headers.get('origin')!==url.origin)throw new Problem(403,'Reabra o app.');
       const cookies:string[]=[];let device=deviceToken(req);

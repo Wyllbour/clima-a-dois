@@ -12,7 +12,7 @@ let openNotificationCenter,navigateNotificationTarget;
  const postDialog=communityDialog('notificationPostDialog','Publicação');
  const systemDialog=communityDialog('notificationSystemDialog','Notificação');
  const baseView=view,baseTab=setSocialTab;
- const validView=name=>['feed','calendar','history','chat','settings','game','intimacy'].includes(name)?name:'feed';
+ const validView=name=>['feed','calendar','history','chat','settings','game','intimacy','universe','diversao','privateArea'].includes(name)?name:'feed';
  const currentSnapshot=()=>({view:validView(currentView),tab:socialTab,path:location.pathname+location.search,scroll:window.scrollY});
  function badges(value){count=Math.max(0,Number.isSafeInteger(value)?value:0);const label=count?`Notificações, ${count} não lida${count===1?'':'s'}`:'Notificações';for(const el of [bell,feedBell,chatBell].filter(Boolean))el.setAttribute('aria-label',label);for(const button of [bell,chatBell]){const badge=button.querySelector('[data-notice-badge]');badge.textContent=count>9?'9+':String(count);badge.hidden=count===0;}if($('homeUnread')){$('homeUnread').textContent=count>9?'9+':String(count);$('homeUnread').hidden=count===0;}if($('socialUnread')){$('socialUnread').textContent=count?String(count):'';$('socialUnread').hidden=count===0;}if(socialState)socialState.unreadCount=count;$('noticeReadAll').disabled=!count;}
  function relative(time){const delta=Math.max(0,Date.now()-time),minutes=Math.floor(delta/60000);if(minutes<1)return 'Agora';if(minutes<60)return `Há ${minutes} min`;const hours=Math.floor(minutes/60);if(hours<24)return `Há ${hours} h`;const days=Math.floor(hours/24);return days===1?'Ontem':days<7?`Há ${days} dias`:new Date(time).toLocaleDateString('pt-BR');}

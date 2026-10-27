@@ -32,6 +32,7 @@ export async function gameRoute(req:Request,e:Env,u:User){
  if(req.method==='GET'){
   const individual=(await one(e,'SELECT COALESCE(SUM(amount),0) AS n FROM cd_xp WHERE user_id=?',u.id)).n;
   const couple=pair?(await one(e,'SELECT COALESCE(SUM(amount),0) AS n FROM cd_couple_xp WHERE couple_id=?',pair)).n:0;
+  if(url.searchParams.get('action')==='summary')return {individual:level(individual),couple:level(couple)};
   const activities=[];if(preference)for(const a of await rows(e,'SELECT * FROM cd_activities WHERE couple_id=? OR creator=? ORDER BY created_at DESC LIMIT 200',pair||'',u.id)){try{activities.push(await activityAccess(e,u.id,a.id));}catch{}}
   const catalog=preference&&pair?await rows(e,'SELECT x.*,COALESCE(m.favorite,0) AS favorite,COALESCE(m.wish,0) AS wish,EXISTS(SELECT 1 FROM cd_experience_awards w WHERE w.couple_id=? AND w.experience_id=x.id) AS completed FROM cd_experiences x LEFT JOIN cd_experience_marks m ON m.experience_id=x.id AND m.user_id=? WHERE x.couple_id IS NULL OR x.couple_id=? ORDER BY x.title',pair,u.id,pair):[];
   for(const a of activities){a.shareProposal=await one(e,'SELECT text,revision,published FROM cd_share_proposals WHERE activity_id=?',a.id);a.approvals=await rows(e,'SELECT user_id,kind FROM cd_activity_approvals WHERE activity_id=?',a.id);a.participantNames=await rows(e,'SELECT user_id,name FROM cd_profiles WHERE user_id IN(SELECT value FROM json_each(?))',a.participants);delete a.people;}

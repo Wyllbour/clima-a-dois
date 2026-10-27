@@ -1,7 +1,8 @@
+import {universePhaseA,privateAreaStatus,type UniverseEnv} from '../universe-policy';
 import {activePair,rows,one} from '../social-service';
 import {fail,type Player} from './engine';
 export type GameRoomStub={initialize(id:string):Promise<any>;snapshot(auth:RoomAuth):Promise<any>;command(auth:RoomAuth,action:any):Promise<any>;revalidate():Promise<any>;fetch(req:Request):Promise<Response>};
-export type GamesEnv={DB?:D1Database;PRIVATE_ROOMS?:{getByName(name:string):GameRoomStub}};
+export type GamesEnv=UniverseEnv & {DB?:D1Database;PRIVATE_ROOMS?:{getByName(name:string):GameRoomStub}};
 export type RoomAuth={user:string;session:string;until:number};
 export async function validateParticipants(e:GamesEnv,players:Player[],host:string,mode:string){
  const ids=players.map(p=>p.id),json=JSON.stringify(ids),hostPlayer=players.find(p=>p.id===host),pairs=[...new Set(players.map(p=>p.couple).filter(Boolean))];
@@ -34,6 +35,7 @@ export async function roomRecord(e:GamesEnv,id:string,user?:string){
  return {r,players};
 }
 export async function assertSession(e:GamesEnv,auth:RoomAuth){
+ if(universePhaseA(e))fail(privateAreaStatus.message,403);
  if(auth.until<=Date.now())fail('Reconecte para renovar o acesso à sala.',401);
  const valid=await one(e,'SELECT 1 FROM cd_app_sessions s WHERE id=? AND user_id=? AND revoked_at IS NULL AND expires_at>? AND absolute_expires_at>? AND NOT EXISTS(SELECT 1 FROM cd_deleted_accounts d WHERE d.user_id=s.user_id)',auth.session,auth.user,Date.now(),Date.now());
  if(!valid)fail('Sua sessão terminou. Entre novamente.',401);

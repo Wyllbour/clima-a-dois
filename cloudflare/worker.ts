@@ -1,10 +1,11 @@
+import {privateAreaDenied,universePhaseA} from '../lib/universe-policy';
 import {dispatchPush} from '../lib/push-service';
 export {PrivateGameRoom} from './private-game-room';
 import { handleApp, type AppEnv } from '../lib/couple-service';
 
 export type StagingEnv = AppEnv & { ASSETS: { fetch(request: Request): Promise<Response> } };
 const methods: Record<string, string[]> = {
-  auth: ['POST'], account: ['GET', 'POST'], entries: ['GET', 'PATCH'],
+  universo:['GET'], auth: ['POST'], account: ['GET', 'POST'], entries: ['GET', 'PATCH'],
   chat: ['GET', 'POST'], social: ['GET', 'POST'], game: ['GET', 'POST'], community: ['GET', 'POST'], push: ['GET','POST'], notifications:['GET','POST'], 'private-games':['GET','POST'],
 };
 function json(body: unknown, status: number, extra: Record<string, string> = {}) {
@@ -26,7 +27,9 @@ export default {
   },
   async fetch(request: Request, env: StagingEnv, ctx?:ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
+    try { url.pathname = decodeURIComponent(url.pathname); } catch { return json({error:'Endereço inválido.'},400); }
     if (url.pathname.startsWith('/api/')) {
+      if(url.pathname==='/api/universo/privada-18'||url.pathname.startsWith('/api/universo/privada-18/'))return privateAreaDenied();
       const route = url.pathname.slice(5);
       if (!Object.hasOwn(methods, route)) return json({ error: 'Rota não encontrada.' }, 404);
       if (!methods[route].includes(request.method)) return json({ error: 'Método não permitido.' }, 405, { Allow: methods[route].join(', ') });
@@ -42,8 +45,9 @@ export default {
       } catch { return json({ status: 'schema_required' }, 503); }
     }
     if (!['GET', 'HEAD'].includes(request.method)) return json({ error: 'Método não permitido.' }, 405, { Allow: 'GET, HEAD' });
-    if(['/+18','/+18/','/nos','/nos/','/jogos'].includes(url.pathname))return Response.redirect(url.origin+'/privado'+url.search,308);
-    const shell = ['/', '/cadastro', '/cadastro/', '/index.html', '/login', '/feed', '/notificacoes', '/notificacoes/', '/privado','/privado/'].includes(url.pathname);
+    if(universePhaseA(env) && ['/intimacy.js','/adult.js','/private-games/hub.js','/truth-game.js'].includes(url.pathname))return privateAreaDenied();
+    if(['/+18','/+18/','/nos','/nos/','/jogos','/jogos/','/privado','/privado/'].includes(url.pathname))return Response.redirect(url.origin+'/universo/privada-18'+url.search,308);
+    const shell = ['/', '/cadastro', '/cadastro/', '/index.html', '/login', '/feed', '/notificacoes', '/notificacoes/', '/universo','/universo/','/universo/privada-18','/universo/privada-18/','/diversao','/diversao/','/calendario','/calendario/','/chat','/chat/','/cantinho','/cantinho/'].includes(url.pathname);
     if (shell) url.pathname = '/index.html';
     const result = await env.ASSETS.fetch(new Request(url, request));
     const response = new Response(result.body, result);

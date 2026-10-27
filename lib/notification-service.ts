@@ -1,9 +1,10 @@
+import {universePhaseA,type UniverseEnv} from './universe-policy';
 import {SocialError,rows,one,stmt,activePair,canPost,profile,coupleRequests} from './social-service';
 import {roomRecord,validateParticipants} from './private-games/access';
 import {privateChat,room} from './community-service';
 import {activityAccess} from './game-service';
 import {notificationScope,notificationSummary,unreadNotificationCount} from './notification-store';
-type Env={DB?:D1Database};
+type Env={DB?:D1Database} & UniverseEnv;
 const fail=(s:string,status=400):never=>{throw new SocialError(status,s);};
 const validId=(id:unknown):id is string=>typeof id==='string'&&id.length>0&&id.length<=500;
 const unavailable='Esse conteúdo não está mais disponível';
@@ -11,6 +12,7 @@ async function notice(e:Env,u:string,id:string){return one(e,`SELECT n.* FROM cd
 type Target={type:string;id?:string;pending?:boolean;title?:string;body?:string};
 export async function notificationDestination(e:Env,u:string,n:any):Promise<Target|null>{
  try{
+  if(universePhaseA(e) && (n.context.startsWith('private-game:') || n.context.startsWith('activity:') || n.context.startsWith('play:') || ['play-invite','play-turn','catalog'].includes(n.kind)))return {type:'private-area'};
   if(n.context.startsWith('private-game:')){const id=n.context.slice(13),{r,players}=await roomRecord(e,id,u);await validateParticipants(e,players,r.host,r.mode);return {type:'private-room',id};}
   if(n.kind==='message'){
    if(n.context.startsWith('private:')){const id=n.context.slice(8);await privateChat(e,id,u);if(!await one(e,'SELECT 1 FROM cd_private_messages WHERE chat_id=? AND id=? AND author=?',id,n.entity_id,n.actor))return null;return {type:'private-chat',id};}
