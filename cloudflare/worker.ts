@@ -5,7 +5,7 @@ import { handleApp, type AppEnv } from '../lib/couple-service';
 
 export type StagingEnv = AppEnv & { ASSETS: { fetch(request: Request): Promise<Response> } };
 const methods: Record<string, string[]> = {
-  universo:['GET'], auth: ['POST'], account: ['GET', 'POST'], entries: ['GET', 'PATCH'],
+  pet:['GET','POST'], universo:['GET'], auth: ['POST'], account: ['GET', 'POST'], entries: ['GET', 'PATCH'],
   chat: ['GET', 'POST'], social: ['GET', 'POST'], game: ['GET', 'POST'], community: ['GET', 'POST'], push: ['GET','POST'], notifications:['GET','POST'], 'private-games':['GET','POST'],
 };
 function json(body: unknown, status: number, extra: Record<string, string> = {}) {
@@ -47,7 +47,7 @@ export default {
     if (!['GET', 'HEAD'].includes(request.method)) return json({ error: 'Método não permitido.' }, 405, { Allow: 'GET, HEAD' });
     if(universePhaseA(env) && ['/intimacy.js','/adult.js','/private-games/hub.js','/truth-game.js'].includes(url.pathname))return privateAreaDenied();
     if(['/+18','/+18/','/nos','/nos/','/jogos','/jogos/','/privado','/privado/'].includes(url.pathname))return Response.redirect(url.origin+'/universo/privada-18'+url.search,308);
-    const shell = ['/', '/cadastro', '/cadastro/', '/index.html', '/login', '/feed', '/notificacoes', '/notificacoes/', '/universo','/universo/','/universo/privada-18','/universo/privada-18/','/diversao','/diversao/','/calendario','/calendario/','/chat','/chat/','/cantinho','/cantinho/'].includes(url.pathname);
+    const shell = ['/', '/cadastro', '/cadastro/', '/index.html', '/login', '/feed', '/notificacoes', '/notificacoes/', '/universo','/universo/','/universo/privada-18','/universo/privada-18/','/diversao','/diversao/','/diversao/bichinho','/diversao/bichinho/','/calendario','/calendario/','/chat','/chat/','/cantinho','/cantinho/'].includes(url.pathname);
     if (shell) url.pathname = '/index.html';
     const result = await env.ASSETS.fetch(new Request(url, request));
     const response = new Response(result.body, result);

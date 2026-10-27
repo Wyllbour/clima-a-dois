@@ -1,7 +1,7 @@
 /* Phase A: navigation and truthful module status; no adult profile or match API. */
 (() => {
  const aliases = new Set(['game', 'intimacy', 'privado', 'nos', '+18', 'jogos']);
- const paths = {feed:'/feed',diversao:'/diversao',calendar:'/calendario',universe:'/universo',privateArea:'/universo/privada-18',chat:'/chat',settings:'/cantinho'};
+ const paths = {pet:'/diversao/bichinho',feed:'/feed',diversao:'/diversao',calendar:'/calendario',universe:'/universo',privateArea:'/universo/privada-18',chat:'/chat',settings:'/cantinho'};
  const root = $('universeView');
  let navigating = false, initial = true;
  const baseView = view;
