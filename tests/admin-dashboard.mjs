@@ -1,0 +1,10 @@
+import assert from 'node:assert/strict';
+import {moduleUrl} from './module-loader.mjs';
+const {adminDashboardRoute}=await import(moduleUrl('admin-service'));
+const today=new Date().toISOString().slice(0,10);
+const env={DB:{prepare(sql){return{bind(...params){return{async all(){if(sql.includes('cd_game_admins'))return{results:params[0]==='admin'?[{user_id:'admin'}]:[]};if(sql.includes('date(created_at'))return{results:[{day:today,n:3}]};if(sql.includes('SELECT p.name'))return{results:[]};return{results:[{n:2}]}}}}}}}};
+await assert.rejects(()=>adminDashboardRoute(new Request('https://example.test/api/admin'),env,{id:'out'}),{status:403});
+await assert.rejects(()=>adminDashboardRoute(new Request('https://example.test/api/admin?days=5'),env,{id:'admin'}),{status:400});
+const data=await adminDashboardRoute(new Request('https://example.test/api/admin?days=7'),env,{id:'admin'});
+assert.equal(data.metrics.users,2);assert.equal(data.metrics.messages,4);assert.equal(data.trend.length,7);assert.equal(data.trend.at(-1).users,3);assert.equal(data.moderation.available,false);
+console.log('PASS: dashboard authorization, metrics and trend');
