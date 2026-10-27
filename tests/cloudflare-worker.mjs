@@ -39,4 +39,7 @@ for(const route of ['/api/universo/privada-18','/api/universo/privada-18/profile
 assert.equal((await call('/api/universo/privada-18/profiles','POST')).status,403);
 assert.equal((await call('/api/universo/privada-18/profiles','GET',{universo_privada_18_enabled:'true'})).status,403);
 assert.equal((await call('/api/universo','GET',{DB:{}})).status,401);
+await call('/diversao/bichinho');assert.equal(seen.at(-1).pathname,'/index.html');
+assert.equal((await call('/api/pet','GET',{DB:{}})).status,401);
+assert.equal((await call('/api/pet','PUT')).status,405);
 console.log('PASS: standalone Worker routes, invitation URL, methods, missing configuration, authenticated APIs, assets and health checks');

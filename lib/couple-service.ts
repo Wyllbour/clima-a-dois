@@ -1,3 +1,4 @@
+import {petRoute,PetError} from './pet-service';
 import {universePhaseA,privateAreaStatus,privateAreaDenied,type UniverseEnv} from './universe-policy';
 import {notificationsRoute} from './notification-service';
 import {privateGamesRoute,invalidatePrivateRooms,type GamesEnv} from './private-games-service';
@@ -350,11 +351,12 @@ async function chatRoute(req: Request, env: AppEnv, user: Person) {
   if(!saved.meta.changes)throw new Problem(409,'O vínculo mudou. Sua mensagem não foi enviada.');
   return response({sent:true});
 }
-export async function handleApp(req: Request, env: AppEnv, route: 'auth' | 'account' | 'entries' | 'chat' | 'social' | 'game' | 'community' | 'push' | 'notifications' | 'private-games' | 'universo') {
+export async function handleApp(req: Request, env: AppEnv, route: 'auth' | 'account' | 'entries' | 'chat' | 'social' | 'game' | 'community' | 'push' | 'notifications' | 'private-games' | 'universo' | 'pet') {
   try {
     if (!env.DB) throw new Problem(503, 'Armazenamento indisponível.');
     if (route === 'auth') return await authRoute(req, env);
     const user = await person(req, env);
+    if(route==='pet')return response(await petRoute(req,env,user));
     if(route==='universo')return response({privateArea:privateAreaStatus});
     if(route==='private-games' && universePhaseA(env))return privateAreaDenied();
     if(route==='game' && universePhaseA(env) && !(req.method==='GET' && new URL(req.url).searchParams.get('action')==='summary'))return privateAreaDenied();
@@ -374,7 +376,7 @@ export async function handleApp(req: Request, env: AppEnv, route: 'auth' | 'acco
     if(route==='account'){const result=await accountRoute(req,env,user);if(req.method==='POST'&&result.ok)await invalidatePrivateRooms(env,user.id);return result;}
     return await entriesRoute(req, env, user);
   } catch (e) {
-    if (e instanceof Problem || e instanceof SocialError || e instanceof SessionError || e instanceof GameError) return response({ error: e.message }, e.status);
+    if (e instanceof Problem || e instanceof SocialError || e instanceof SessionError || e instanceof GameError || e instanceof PetError) return response({ error: e.message }, e.status);
     // Do not leak SQL, provider responses, tokens, or request bodies.
     return response({ error: 'Não foi possível concluir agora. Tente novamente.' }, 500);
   }
