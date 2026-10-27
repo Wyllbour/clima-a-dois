@@ -40,7 +40,10 @@ await ok('social','c',{action:'like',postId:post.id,liked:true});await ok('socia
 assert.equal(db.prepare("SELECT COUNT(*) AS n FROM cd_notifications WHERE kind='feed-like' AND user_id='a'").get().n,1);
 await ok('social','c',{action:'comment',postId:post.id,text:'PRIVATE_COMMENT_TEXT'});const feedNotice=(await ok('notifications','a')).items.find(n=>n.kind==='feed-comment');assert(feedNotice);assert(!JSON.stringify(feedNotice).includes('PRIVATE_COMMENT_TEXT'));
 assert.equal((await ok('notifications','a',{action:'open',id:feedNotice.id})).target.id,post.id);assert.equal((await ok('notifications?action=post&id='+post.id,'a')).post.body,'PRIVATE_POST_BODY');
+assert.equal((await call('notifications?action=post&id='+post.id,'b')).status,200,'An active partner can open the permitted post without a friendship');
+db.prepare("UPDATE cd_social SET visibility='private' WHERE user_id='a'").run();
 assert.equal((await call('notifications?action=post&id='+post.id,'b')).status,404);
+db.prepare("UPDATE cd_social SET visibility='friends' WHERE user_id='a'").run();
 db.prepare('DELETE FROM cd_posts WHERE id=?').run(post.id);const gone=await ok('notifications','a',{action:'open',id:feedNotice.id});assert.equal(gone.available,false);assert.equal(gone.message,'Esse conteúdo não está mais disponível');assert.equal('target'in gone,false);
 db.prepare('INSERT INTO cd_blocks VALUES(?,?)').run('c','a');assert(!(await ok('notifications','c')).items.some(n=>n.id===direct.id));assert.equal((await call('notifications','c',{action:'open',id:direct.id})).status,404);db.prepare('DELETE FROM cd_blocks').run();
 const catalogId=db.prepare("SELECT experience_id FROM cd_catalog_updates WHERE mode='partner' LIMIT 1").get().experience_id;

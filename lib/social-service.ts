@@ -61,15 +61,36 @@ async function profile(e:Env,viewer:string,id:string){
  if(!p)return null;const rel=viewer===id?null:await relation(e,viewer,id);
  const couple=await activePair(e,id),coupleName=couple?(await rows(e,'SELECT name FROM cd_profiles WHERE user_id IN (?,?) ORDER BY user_id',...couple.people)).map(p=>p.name).join(' e '):'';
  const relationship=viewer===id?'self':couple?.people.includes(viewer)?'partner':rel?.status==='accepted'?'friends':rel?rel.requester===viewer?'sent':'received':'none';
- const visible=viewer===id||p.visibility!=='private'&&rel?.status==='accepted';
+ const visible=viewer===id||p.visibility!=='private'&&(relationship==='partner'||rel?.status==='accepted');
  if(!visible)return {id,name:p.name,coupleName,bio:p.bio,limited:true,relationship};
  return {id,name:p.name,username:p.username,bio:p.bio,photo:p.photo,visibility:p.visibility,showCouple:!!p.show_couple,code:p.code,xp:p.xp,level:1+Math.floor(p.xp/100),achievements:p.xp>=10?['Primeiros passos']:[],relationship};
 }
 function photo(value:any){if(value==='')return '';if(typeof value!=='string'||value.length>180000||!/^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/=]+$/.test(value))fail('Use uma foto JPEG recortada de até 130 KB.');return value;}
-export async function canPost(e:Env,viewer:string,id:string){const post=await one(e,'SELECT * FROM cd_posts WHERE id=?',id);if(!post)return null;const p=await profile(e,viewer,post.user_id);return p&&!p.limited&&(viewer===post.user_id||(await relation(e,viewer,post.user_id))?.status==='accepted')?{...post,author:p}:null;}
-async function feed(e:Env,u:string,offset:number,author?:string){
- const candidates=await rows(e,"SELECT t.id FROM cd_posts t JOIN cd_social s ON s.user_id=t.user_id WHERE (?='' OR t.user_id=?) AND (t.user_id=? OR (s.visibility IN ('public','friends') AND EXISTS(SELECT 1 FROM cd_friends f WHERE f.status='accepted' AND ((f.low=? AND f.high=t.user_id) OR (f.high=? AND f.low=t.user_id))))) AND NOT EXISTS(SELECT 1 FROM cd_blocks b WHERE (b.user_id=? AND b.target=t.user_id) OR (b.target=? AND b.user_id=t.user_id)) ORDER BY t.created_at DESC,t.id DESC LIMIT 21 OFFSET ?",author||'',author||'',u,u,u,u,u,offset);
- const result=[];for(const c of candidates.slice(0,20)){const post=await canPost(e,u,c.id);if(!post)continue;post.likes=(await one(e,'SELECT COUNT(*) AS n FROM cd_likes l WHERE post_id=? AND NOT EXISTS(SELECT 1 FROM cd_blocks b WHERE (b.user_id=? AND b.target=l.user_id) OR (b.target=? AND b.user_id=l.user_id))',c.id,u,u)).n;post.liked=!!await one(e,'SELECT 1 FROM cd_likes WHERE post_id=? AND user_id=?',c.id,u);post.comments=[];for(const comment of await rows(e,'SELECT * FROM cd_comments WHERE post_id=? ORDER BY created_at DESC LIMIT 30',c.id)){const p=await profile(e,u,comment.user_id);if(p&&!p.limited)post.comments.push({...comment,author:p});}result.push(post);}return {items:result,more:candidates.length>20};
+// The timeline, single-post API, likes and comments share this audience predicate.
+// A current two-person link grants partner access; it never creates a friendship.
+const postAudience=`(t.user_id=? OR (s.visibility IN ('public','friends') AND (
+ EXISTS(SELECT 1 FROM cd_members mine JOIN cd_members partner ON partner.couple_id=mine.couple_id WHERE mine.user_id=? AND partner.user_id=t.user_id AND (SELECT COUNT(*) FROM cd_members WHERE couple_id=mine.couple_id)=2)
+ OR EXISTS(SELECT 1 FROM cd_friends f WHERE f.status='accepted' AND ((f.low=? AND f.high=t.user_id) OR (f.high=? AND f.low=t.user_id)))
+ ))) AND NOT EXISTS(SELECT 1 FROM cd_blocks b WHERE (b.user_id=? AND b.target=t.user_id) OR (b.target=? AND b.user_id=t.user_id))`;
+const audienceArgs=(id:string)=>[id,id,id,id,id,id];
+export async function canPost(e:Env,viewer:string,id:string){const post=await one(e,`SELECT t.* FROM cd_posts t JOIN cd_social s ON s.user_id=t.user_id WHERE t.id=? AND ${postAudience}`,id,...audienceArgs(viewer));if(!post)return null;const p=await profile(e,viewer,post.user_id);return p&&!p.limited?{...post,author:p}:null;}
+function postCursor(value:string){try{if(value.length>1000)throw Error();const c=JSON.parse(atob(value));if(!Array.isArray(c)||c.length!==2||!Number.isSafeInteger(c[0])||c[0]<0||typeof c[1]!=='string'||!c[1]||c[1].length>200)throw Error();return c as [number,string];}catch{fail('Página inválida. Atualize o Feed.');}}
+async function feed(e:Env,u:string,offset:number,author?:string,cursor?:string|null){
+ const after=cursor?postCursor(cursor):null;
+ const candidates=await rows(e,`SELECT t.id,t.created_at FROM cd_posts t JOIN cd_social s ON s.user_id=t.user_id WHERE (?='' OR t.user_id=?) AND ${postAudience}${after?' AND (t.created_at<? OR (t.created_at=? AND t.id<?))':''} ORDER BY t.created_at DESC,t.id DESC LIMIT 21 OFFSET ?`,author||'',author||'',...audienceArgs(u),...(after?[after[0],after[0],after[1]]:[]),after?0:offset);
+ const result=[];for(const c of candidates.slice(0,20)){const post=await canPost(e,u,c.id);if(!post)continue;post.likes=(await one(e,'SELECT COUNT(*) AS n FROM cd_likes l WHERE post_id=? AND NOT EXISTS(SELECT 1 FROM cd_blocks b WHERE (b.user_id=? AND b.target=l.user_id) OR (b.target=? AND b.user_id=l.user_id))',c.id,u,u)).n;post.liked=!!await one(e,'SELECT 1 FROM cd_likes WHERE post_id=? AND user_id=?',c.id,u);post.comments=[];for(const comment of await rows(e,'SELECT * FROM cd_comments WHERE post_id=? ORDER BY created_at DESC LIMIT 30',c.id)){const p=await profile(e,u,comment.user_id);if(p&&!p.limited)post.comments.push({...comment,author:p});}result.push(post);}
+ const last=candidates[19];return {items:result,more:candidates.length>20,nextCursor:candidates.length>20?btoa(JSON.stringify([last.created_at,last.id])):null};
+}
+async function pendingShares(e:Env,u:string){
+ const pair=await activePair(e,u);if(!pair)return [];const partner=pair.people.find(id=>id!==u)!;if(await blocked(e,u,partner))return [];
+ const list=await rows(e,`SELECT p.activity_id AS id,p.text,p.revision,'pending_approval' AS status,
+ EXISTS(SELECT 1 FROM cd_share_approvals v WHERE v.activity_id=p.activity_id AND v.revision=p.revision AND v.user_id=?) AS approved,
+ (SELECT name FROM cd_profiles WHERE user_id=?) AS partnerName
+ FROM cd_share_proposals p JOIN cd_activities a ON a.id=p.activity_id
+ WHERE p.couple_id=? AND p.published=0 AND a.status='confirmed' AND a.couple_id=p.couple_id
+ AND NOT EXISTS(SELECT 1 FROM json_each(a.participants) WHERE value NOT IN (?,?))
+ AND a.creator IN (?,?) ORDER BY a.updated_at DESC,a.id DESC LIMIT 100`,u,partner,pair.id,...pair.people,...pair.people);
+ return list.map(p=>({...p,approved:!!p.approved}));
 }
 async function coupleRequests(e:Env,u:string){const member=await one(e,'SELECT couple_id FROM cd_members WHERE user_id=?',u);if(!member)return [];const requests=await rows(e,'SELECT * FROM cd_couple_friends WHERE pair_a=? OR pair_b=?',member.couple_id,member.couple_id);const result=[];for(const r of requests){const current=(await rows(e,'SELECT user_id FROM cd_members WHERE couple_id IN (?,?) ORDER BY user_id',r.pair_a,r.pair_b)).map(x=>x.user_id);if(current.length!==4||JSON.stringify(current)!==r.members)continue;const members=[];let denied=false;for(const id of current){if(await blocked(e,u,id)){denied=true;break;}const p=await profile(e,u,id);members.push({id,name:p?.name||'Pessoa',photo:p?.photo||''});}if(denied)continue;const approvals=(await rows(e,'SELECT user_id FROM cd_couple_approvals WHERE request_id=?',r.id)).map(x=>x.user_id);result.push({id:r.id,members,approved:approvals.includes(u),count:approvals.length,accepted:approvals.length===4});}return result;}
 export async function socialRoute(req:Request,e:Env,u:User){
@@ -92,7 +113,7 @@ export async function socialRoute(req:Request,e:Env,u:User){
    const items=[];for(const item of list.slice(0,20)){const p=await profile(e,u.id,item.user_id);if(p)items.push(ranking&&!p.limited?{...p,rankingXp:item.xp}:p);}return {items,more:list.length>20};
   }
   if(action==='profile'){const id=url.searchParams.get('id')||u.id,p=await profile(e,u.id,id);if(!p)fail('Perfil indisponível.',404);let couple=null;if(!p.limited&&p.showCouple){const pair=await one(e,'SELECT couple_id FROM cd_members WHERE user_id=?',id);if(pair){const partner=await one(e,'SELECT user_id FROM cd_members WHERE couple_id=? AND user_id<>?',pair.couple_id,id);if(partner){const pp=await profile(e,u.id,partner.user_id);if(pp&&!pp.limited&&pp.showCouple)couple={partner:pp,photo:(await one(e,'SELECT photo FROM cd_couple_social WHERE couple_id=?',pair.couple_id))?.photo||''};}}}return {profile:p,couple,posts:p.limited?{items:[],more:false}:await feed(e,u.id,offset,id)};}
-  if(action==='feed')return feed(e,u.id,offset);
+  if(action==='feed')return {...await feed(e,u.id,offset,undefined,url.searchParams.get('cursor')),pending:await pendingShares(e,u.id)};
   if(action==='home'){
    const me=await profile(e,u.id,u.id),links=await rows(e,'SELECT * FROM cd_friends WHERE low=? OR high=? ORDER BY created_at DESC LIMIT 200',u.id,u.id),friends=[];
    for(const f of links){const p=await profile(e,u.id,f.low===u.id?f.high:f.low);if(p)friends.push({...p,source:f.source,favorite:p.relationship==='friends'&&(f.low===u.id?!!f.favorite_low:!!f.favorite_high)});}
@@ -135,7 +156,7 @@ export async function socialRoute(req:Request,e:Env,u:User){
   if(b.action==='accept'){if(!f||f.status!=='pending'||f.requester===u.id)fail('Solicitação indisponível.');const host=await activePair(e,f.requester);if(!host||host.id!==f.couple_id)fail('O vínculo desta solicitação terminou.',403);for(const p of host.people)if(await blocked(e,p,u.id))fail('Solicitação indisponível.',403);const result=(await e.DB!.batch([stmt(e,"UPDATE cd_friends SET status='accepted' WHERE low=? AND high=? AND status='pending' AND requester<>?",low,high,u.id),...host.people.filter(p=>p!==f.requester).map(p=>stmt(e,"INSERT INTO cd_friends(low,high,requester,status,source,created_at) VALUES(?,?,?,'accepted','couple',?) ON CONFLICT(low,high) DO UPDATE SET status='accepted'",...pair(p,u.id),f.requester,Date.now()))]))[0];if(result.meta.changes)await notification(e,crypto.randomUUID(),target,u.id,'friend-accepted','Sua solicitação de amizade foi aceita.');}
   if(b.action==='decline'||b.action==='remove'){await stmt(e,'DELETE FROM cd_friends WHERE low=? AND high=?',low,high).run();if(b.action==='remove')for(const r of await rows(e,'SELECT id,members FROM cd_couple_friends'))if(JSON.parse(r.members).includes(u.id)&&JSON.parse(r.members).includes(target))await e.DB!.batch([stmt(e,'DELETE FROM cd_couple_approvals WHERE request_id=?',r.id),stmt(e,'DELETE FROM cd_couple_friends WHERE id=?',r.id)]);}return {ok:true};
  }
- if(b.action==='post'){if(typeof b.text!=='string'||!b.text.trim()||b.text.length>1000)fail('Escreva até 1000 caracteres.');await stmt(e,'INSERT INTO cd_posts VALUES(?,?,?,?)',crypto.randomUUID(),u.id,b.text.trim(),Date.now()).run();return {ok:true};}
+ if(b.action==='post'){if(typeof b.text!=='string'||!b.text.trim()||b.text.length>1000)fail('Escreva até 1000 caracteres.');const id=crypto.randomUUID(),createdAt=Date.now();await stmt(e,'INSERT INTO cd_posts VALUES(?,?,?,?)',id,u.id,b.text.trim(),createdAt).run();return {ok:true,id,authorId:u.id,status:'published',createdAt};}
  if(['comment','like','delete-post'].includes(b.action)){
   const post=await canPost(e,u.id,String(b.postId));if(!post)fail('Publicação indisponível.',403);
   if(b.action==='delete-post'){if(post.user_id!==u.id)fail('Sem permissão.',403);await e.DB!.batch([stmt(e,'DELETE FROM cd_comments WHERE post_id=?',post.id),stmt(e,'DELETE FROM cd_likes WHERE post_id=?',post.id),stmt(e,'DELETE FROM cd_posts WHERE id=?',post.id)]);}
