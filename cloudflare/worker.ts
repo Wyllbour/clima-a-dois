@@ -37,7 +37,7 @@ export default {
     if (url.pathname === '/healthz') {
       if (!env.DB || !env.SUPABASE_URL || !env.SUPABASE_PUBLISHABLE_KEY) return json({ status: 'configuration_required' }, 503);
       try {
-        await env.DB.prepare('SELECT couple_id FROM cd_referral_pending UNION ALL SELECT id FROM cd_play_sessions UNION ALL SELECT id FROM cd_stories UNION ALL SELECT id FROM cd_app_sessions UNION ALL SELECT id FROM cd_push_subscriptions UNION ALL SELECT id FROM cd_pg_rooms LIMIT 1').all();
+        await env.DB.prepare('SELECT EXISTS(SELECT 1 FROM cd_referral_pending LIMIT 1) AS referrals, EXISTS(SELECT 1 FROM cd_play_sessions LIMIT 1) AS games, EXISTS(SELECT 1 FROM cd_stories LIMIT 1) AS stories, EXISTS(SELECT 1 FROM cd_app_sessions LIMIT 1) AS sessions, EXISTS(SELECT 1 FROM cd_push_subscriptions LIMIT 1) AS push, EXISTS(SELECT 1 FROM cd_pg_rooms LIMIT 1) AS private_games').all();
         return json({ status: 'ready',privateGames:env.PRIVATE_ROOMS?'configured':'configuration_required',push:env.VAPID_PUBLIC_KEY&&env.VAPID_PRIVATE_KEY&&env.PUSH_ENCRYPTION_KEY&&env.VAPID_SUBJECT?'configured':'configuration_required' }, 200);
       } catch { return json({ status: 'schema_required' }, 503); }
     }
