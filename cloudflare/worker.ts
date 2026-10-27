@@ -4,7 +4,7 @@ import { handleApp, type AppEnv } from '../lib/couple-service';
 
 export type StagingEnv = AppEnv & { ASSETS: { fetch(request: Request): Promise<Response> } };
 const methods: Record<string, string[]> = {
-  auth: ['POST'], account: ['GET', 'POST'], entries: ['GET', 'PATCH'],
+  auth: ['POST'], admin: ['GET'], account: ['GET', 'POST'], entries: ['GET', 'PATCH'],
   chat: ['GET', 'POST'], social: ['GET', 'POST'], game: ['GET', 'POST'], community: ['GET', 'POST'], push: ['GET','POST'], notifications:['GET','POST'], 'private-games':['GET','POST'],
 };
 function json(body: unknown, status: number, extra: Record<string, string> = {}) {
@@ -43,8 +43,9 @@ export default {
     }
     if (!['GET', 'HEAD'].includes(request.method)) return json({ error: 'Método não permitido.' }, 405, { Allow: 'GET, HEAD' });
     if(['/+18','/+18/','/nos','/nos/','/jogos'].includes(url.pathname))return Response.redirect(url.origin+'/privado'+url.search,308);
-    const shell = ['/', '/cadastro', '/cadastro/', '/index.html', '/login', '/feed', '/notificacoes', '/notificacoes/', '/privado','/privado/'].includes(url.pathname);
-    if (shell) url.pathname = '/index.html';
+    const shell = ['/admin','/admin/','/', '/cadastro', '/cadastro/', '/index.html', '/login', '/feed', '/notificacoes', '/notificacoes/', '/privado','/privado/'].includes(url.pathname);
+    if(['/admin','/admin/'].includes(url.pathname)){ url.pathname='/admin.html'; }
+    else if (shell) url.pathname = '/index.html';
     const result = await env.ASSETS.fetch(new Request(url, request));
     const response = new Response(result.body, result);
     response.headers.set('X-Content-Type-Options', 'nosniff');

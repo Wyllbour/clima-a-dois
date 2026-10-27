@@ -1,4 +1,5 @@
 import {notificationsRoute} from './notification-service';
+import {adminDashboardRoute} from './admin-service';
 import {privateGamesRoute,invalidatePrivateRooms,type GamesEnv} from './private-games-service';
 import {GameError} from './private-games/engine';
 import {deviceToken,digest} from './app-sessions';
@@ -344,7 +345,7 @@ async function chatRoute(req: Request, env: AppEnv, user: Person) {
   if(!saved.meta.changes)throw new Problem(409,'O vínculo mudou. Sua mensagem não foi enviada.');
   return response({sent:true});
 }
-export async function handleApp(req: Request, env: AppEnv, route: 'auth' | 'account' | 'entries' | 'chat' | 'social' | 'game' | 'community' | 'push' | 'notifications' | 'private-games') {
+export async function handleApp(req: Request, env: AppEnv, route: 'auth' | 'account' | 'entries' | 'chat' | 'social' | 'game' | 'community' | 'push' | 'notifications' | 'private-games' | 'admin') {
   try {
     if (!env.DB) throw new Problem(503, 'Armazenamento indisponível.');
     if (route === 'auth') return await authRoute(req, env);
@@ -356,6 +357,7 @@ export async function handleApp(req: Request, env: AppEnv, route: 'auth' | 'acco
       const result=await privateGamesRoute(req,env,{user:user.id,session:await digest(device),until:Date.now()+5*60000});
       if(result instanceof Response)return result;return response(result,200,cookies);
     }
+    if (route === 'admin')return response(await adminDashboardRoute(req,env,user));
     if (route === 'notifications')return response(await notificationsRoute(req,env,user));
     if (route === 'push') {const result=await pushRoute(req,env,user);return response(result.body,200,result.cookies||[]);}
     if (route === 'game') return response(await gameRoute(req,env,user));
