@@ -1,10 +1,11 @@
 import {dispatchPush} from '../lib/push-service';
+export {PrivateGameRoom} from './private-game-room';
 import { handleApp, type AppEnv } from '../lib/couple-service';
 
 export type StagingEnv = AppEnv & { ASSETS: { fetch(request: Request): Promise<Response> } };
 const methods: Record<string, string[]> = {
   auth: ['POST'], account: ['GET', 'POST'], entries: ['GET', 'PATCH'],
-  chat: ['GET', 'POST'], social: ['GET', 'POST'], game: ['GET', 'POST'], community: ['GET', 'POST'], push: ['GET','POST'], notifications:['GET','POST'],
+  chat: ['GET', 'POST'], social: ['GET', 'POST'], game: ['GET', 'POST'], community: ['GET', 'POST'], push: ['GET','POST'], notifications:['GET','POST'], 'private-games':['GET','POST'],
 };
 function json(body: unknown, status: number, extra: Record<string, string> = {}) {
   return new Response(JSON.stringify(body), { status, headers: {
@@ -36,12 +37,13 @@ export default {
     if (url.pathname === '/healthz') {
       if (!env.DB || !env.SUPABASE_URL || !env.SUPABASE_PUBLISHABLE_KEY) return json({ status: 'configuration_required' }, 503);
       try {
-        await env.DB.prepare('SELECT couple_id FROM cd_referral_pending UNION ALL SELECT id FROM cd_play_sessions UNION ALL SELECT id FROM cd_stories UNION ALL SELECT id FROM cd_app_sessions UNION ALL SELECT id FROM cd_push_subscriptions LIMIT 1').all();
-        return json({ status: 'ready',push:env.VAPID_PUBLIC_KEY&&env.VAPID_PRIVATE_KEY&&env.PUSH_ENCRYPTION_KEY&&env.VAPID_SUBJECT?'configured':'configuration_required' }, 200);
+        await env.DB.prepare('SELECT couple_id FROM cd_referral_pending UNION ALL SELECT id FROM cd_play_sessions UNION ALL SELECT id FROM cd_stories UNION ALL SELECT id FROM cd_app_sessions UNION ALL SELECT id FROM cd_push_subscriptions UNION ALL SELECT id FROM cd_pg_rooms LIMIT 1').all();
+        return json({ status: 'ready',privateGames:env.PRIVATE_ROOMS?'configured':'configuration_required',push:env.VAPID_PUBLIC_KEY&&env.VAPID_PRIVATE_KEY&&env.PUSH_ENCRYPTION_KEY&&env.VAPID_SUBJECT?'configured':'configuration_required' }, 200);
       } catch { return json({ status: 'schema_required' }, 503); }
     }
     if (!['GET', 'HEAD'].includes(request.method)) return json({ error: 'Método não permitido.' }, 405, { Allow: 'GET, HEAD' });
-    const shell = ['/', '/cadastro', '/cadastro/', '/index.html', '/login', '/feed', '/notificacoes', '/notificacoes/'].includes(url.pathname);
+    if(['/+18','/+18/','/nos','/nos/','/jogos'].includes(url.pathname))return Response.redirect(url.origin+'/privado'+url.search,308);
+    const shell = ['/', '/cadastro', '/cadastro/', '/index.html', '/login', '/feed', '/notificacoes', '/notificacoes/', '/privado','/privado/'].includes(url.pathname);
     if (shell) url.pathname = '/index.html';
     const result = await env.ASSETS.fetch(new Request(url, request));
     const response = new Response(result.body, result);

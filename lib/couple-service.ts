@@ -1,4 +1,7 @@
 import {notificationsRoute} from './notification-service';
+import {privateGamesRoute,invalidatePrivateRooms,type GamesEnv} from './private-games-service';
+import {GameError} from './private-games/engine';
+import {deviceToken,digest} from './app-sessions';
 import {checkSession,establishSession,revokeSession,SessionError,clearDeviceCookie} from './app-sessions';
 import {pushRoute,type PushEnv} from './push-service';
 import { gameRoute, dailyStatement, gameDay } from './game-service';
@@ -7,7 +10,7 @@ import {isPartnerCode,partnerSignupInfo,preparePartnerSignup,bindPartnerSignup,p
 import { SocialError, socialRoute, referralInfo, prepareReferral, bindReferral, admission, ensureSocial, deleteSocial } from './social-service';
 // The browser talks only to this origin. Supabase owns credentials and sessions;
 // D1 owns application data and authorizes every calendar operation.
-export type AppEnv = { DB?: D1Database; SUPABASE_URL?: string; SUPABASE_PUBLISHABLE_KEY?: string } & PushEnv;
+export type AppEnv = { DB?: D1Database; SUPABASE_URL?: string; SUPABASE_PUBLISHABLE_KEY?: string } & PushEnv & GamesEnv;
 type Person = { id: string; email: string; email_confirmed_at?: string; user_metadata?: { name?: string } };
 const cookieAccess = '__Host-clima-access';
 const cookieRefresh = '__Host-clima-refresh';
@@ -341,20 +344,28 @@ async function chatRoute(req: Request, env: AppEnv, user: Person) {
   if(!saved.meta.changes)throw new Problem(409,'O vínculo mudou. Sua mensagem não foi enviada.');
   return response({sent:true});
 }
-export async function handleApp(req: Request, env: AppEnv, route: 'auth' | 'account' | 'entries' | 'chat' | 'social' | 'game' | 'community' | 'push' | 'notifications') {
+export async function handleApp(req: Request, env: AppEnv, route: 'auth' | 'account' | 'entries' | 'chat' | 'social' | 'game' | 'community' | 'push' | 'notifications' | 'private-games') {
   try {
     if (!env.DB) throw new Problem(503, 'Armazenamento indisponível.');
     if (route === 'auth') return await authRoute(req, env);
     const user = await person(req, env);
+    if(route==='private-games'){
+      const url=new URL(req.url);if((req.method==='POST'||req.headers.get('upgrade'))&&req.headers.get('origin')!==url.origin)throw new Problem(403,'Reabra o app.');
+      const cookies:string[]=[];let device=deviceToken(req);
+      if(!device){const value=await establishSession(req,env,user.id,cookie(req,cookieAccess));cookies.push(value);device=value.split(';')[0].slice('__Host-clima-device='.length);}
+      const result=await privateGamesRoute(req,env,{user:user.id,session:await digest(device),until:Date.now()+5*60000});
+      if(result instanceof Response)return result;return response(result,200,cookies);
+    }
     if (route === 'notifications')return response(await notificationsRoute(req,env,user));
     if (route === 'push') {const result=await pushRoute(req,env,user);return response(result.body,200,result.cookies||[]);}
     if (route === 'game') return response(await gameRoute(req,env,user));
     if (route === 'community') return response(await communityRoute(req,env,user));
-    if (route === 'social') return response(await socialRoute(req,env,user));
+    if (route === 'social') {const result=await socialRoute(req,env,user);if('permissionsChanged' in result&&result.permissionsChanged)await invalidatePrivateRooms(env,user.id);return response(result);}
     if (route === 'chat') return await chatRoute(req,env,user);
-    return route === 'account' ? await accountRoute(req, env, user) : await entriesRoute(req, env, user);
+    if(route==='account'){const result=await accountRoute(req,env,user);if(req.method==='POST'&&result.ok)await invalidatePrivateRooms(env,user.id);return result;}
+    return await entriesRoute(req, env, user);
   } catch (e) {
-    if (e instanceof Problem || e instanceof SocialError || e instanceof SessionError) return response({ error: e.message }, e.status);
+    if (e instanceof Problem || e instanceof SocialError || e instanceof SessionError || e instanceof GameError) return response({ error: e.message }, e.status);
     // Do not leak SQL, provider responses, tokens, or request bodies.
     return response({ error: 'Não foi possível concluir agora. Tente novamente.' }, 500);
   }

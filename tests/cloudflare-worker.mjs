@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
 import { moduleUrl } from './module-loader.mjs';
-const source = readFileSync('cloudflare/worker.ts','utf8').replace("'../lib/couple-service'", JSON.stringify(moduleUrl('couple-service'))).replace("'../lib/push-service'", JSON.stringify(moduleUrl('push-service')));
+const source = readFileSync('cloudflare/worker.ts','utf8').replace("export {PrivateGameRoom} from './private-game-room';",'').replace("'../lib/couple-service'", JSON.stringify(moduleUrl('couple-service'))).replace("'../lib/push-service'", JSON.stringify(moduleUrl('push-service')));
 const js = ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText;
 const {default: worker} = await import('data:text/javascript;base64,'+Buffer.from(js).toString('base64'));
 const seen=[];

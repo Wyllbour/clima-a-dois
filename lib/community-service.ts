@@ -1,7 +1,7 @@
 import { SocialError, stmt, rows, one, blocked, relation, activePair, coupleRequests, profile } from './social-service';
 import {truthConfig,mutateTruth} from './truth-game';
 type Env = {
-    DB?: D1Database;
+    DB?: D1Database; PRIVATE_ROOMS?:unknown;
 };
 type User = {
     id: string;
@@ -313,6 +313,7 @@ export async function communityRoute(req: Request, e: Env, u: User) {
             return { ok: true };
         }
         if (b.action === 'play-create') {
+            if(e.PRIVATE_ROOMS)fail('Abra o Privado para criar uma sala no novo motor de jogos.',410);
             const host = await activePair(e, u.id);
             if (!host)
                 fail('Somente casais completos podem criar salas.', 403);

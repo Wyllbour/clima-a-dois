@@ -4,6 +4,8 @@
   "main": "cloudflare/worker.ts",
   "compatibility_date": "2026-05-15",
   "workers_dev": true,
+  "durable_objects": {"bindings":[{"name":"PRIVATE_ROOMS","class_name":"PrivateGameRoom"}]},
+  "migrations": [{"tag":"private-games-v1","new_sqlite_classes":["PrivateGameRoom"]}],
   "triggers": { "crons": ["17 * * * *", "* * * * *"] },
   "assets": {
     "directory": "./public",
