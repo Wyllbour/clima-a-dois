@@ -90,14 +90,20 @@ export async function gameRoute(req:Request,e:Env,u:User){
  if(b.action==='share'){
   if(a.status!=='confirmed'||!current.includes(u.id)||a.couple_id!==pair)fail('Somente o casal participante pode autorizar a publicação.',403);
   if(typeof b.text!=='string'||b.text.length>500)fail('Use até 500 caracteres.');
-  const previous=await one(e,'SELECT * FROM cd_share_proposals WHERE activity_id=?',a.id);if(previous?.published)return {ok:true};
+  const previous=await one(e,'SELECT * FROM cd_share_proposals WHERE activity_id=?',a.id);if(previous?.published)return {ok:true,status:'published',postId:'activity-share:'+a.id};
+  if(b.revision!==undefined&&(!previous||previous.revision!==b.revision||previous.text!==b.text.trim()))fail('O texto mudou. Atualize antes de aprovar.',409);
   const text=b.text.trim(),revision=previous?.text===text?previous.revision:crypto.randomUUID();
   await e.DB!.batch([
-   stmt(e,'INSERT INTO cd_share_proposals(activity_id,proposer,couple_id,text,revision) VALUES(?,?,?,?,?) ON CONFLICT(activity_id) DO UPDATE SET text=excluded.text,revision=excluded.revision WHERE published=0',a.id,u.id,pair,text,revision),
-   stmt(e,'INSERT INTO cd_share_approvals VALUES(?,?,?) ON CONFLICT(activity_id,user_id) DO UPDATE SET revision=excluded.revision',a.id,u.id,revision),
+   stmt(e,"INSERT INTO cd_share_proposals(activity_id,proposer,couple_id,text,revision) VALUES(?,?,?,?,?) ON CONFLICT(activity_id) DO UPDATE SET text=excluded.text,revision=excluded.revision WHERE published=0 AND (?='' OR revision=?)",a.id,u.id,pair,text,revision,b.revision||'',b.revision||''),
+   stmt(e,'INSERT INTO cd_share_approvals SELECT activity_id,?,revision FROM cd_share_proposals WHERE activity_id=? AND revision=? AND published=0 ON CONFLICT(activity_id,user_id) DO UPDATE SET revision=excluded.revision',u.id,a.id,revision),
    stmt(e,"INSERT INTO cd_posts(id,user_id,body,created_at) SELECT ?,?,? || text,? FROM cd_share_proposals p WHERE activity_id=? AND revision=? AND published=0 AND (SELECT COUNT(*) FROM cd_share_approvals v JOIN cd_members m ON m.user_id=v.user_id WHERE v.activity_id=p.activity_id AND v.revision=p.revision AND m.couple_id=p.couple_id)=2 ON CONFLICT(id) DO NOTHING",'activity-share:'+a.id,u.id,'Uma conquista a dois! '+JSON.parse(a.points).couple+' XP do casal. ',Date.now(),a.id,revision),
    stmt(e,"UPDATE cd_share_proposals SET published=1 WHERE activity_id=? AND EXISTS(SELECT 1 FROM cd_posts WHERE id=?)",a.id,'activity-share:'+a.id)
-  ]);return {ok:true};
+  ]);
+  const saved=await one(e,'SELECT revision,published FROM cd_share_proposals WHERE activity_id=?',a.id);
+  if(saved?.revision!==revision)fail('O texto mudou. Atualize antes de aprovar.',409);
+  const published=!!saved.published;
+  if(!published)for(const id of current.filter(id=>id!==u.id))await notification(e,'share:'+a.id+':'+revision+':'+id,id,u.id,'proposal','Uma publicação do casal aguarda sua aprovação.','activity:'+a.id,a.id);
+  return {ok:true,status:published?'published':'pending_approval',postId:published?'activity-share:'+a.id:undefined};
  }
 
  fail('Ação inválida.');
