@@ -1,4 +1,5 @@
 import {SocialError,rows,one,stmt,activePair,canPost,profile,coupleRequests} from './social-service';
+import {roomRecord,validateParticipants} from './private-games/access';
 import {privateChat,room} from './community-service';
 import {activityAccess} from './game-service';
 import {notificationScope,notificationSummary,unreadNotificationCount} from './notification-store';
@@ -10,6 +11,7 @@ async function notice(e:Env,u:string,id:string){return one(e,`SELECT n.* FROM cd
 type Target={type:string;id?:string;pending?:boolean;title?:string;body?:string};
 export async function notificationDestination(e:Env,u:string,n:any):Promise<Target|null>{
  try{
+  if(n.context.startsWith('private-game:')){const id=n.context.slice(13),{r,players}=await roomRecord(e,id,u);await validateParticipants(e,players,r.host,r.mode);return {type:'private-room',id};}
   if(n.kind==='message'){
    if(n.context.startsWith('private:')){const id=n.context.slice(8);await privateChat(e,id,u);if(!await one(e,'SELECT 1 FROM cd_private_messages WHERE chat_id=? AND id=? AND author=?',id,n.entity_id,n.actor))return null;return {type:'private-chat',id};}
    if(n.context.startsWith('couple:')){const id=n.context.slice(7),pair=await activePair(e,u);if(!pair||pair.id!==id||!pair.people.includes(n.actor)||!await one(e,'SELECT 1 FROM cd_messages WHERE couple_id=? AND id=? AND author_id=?',id,n.entity_id,n.actor))return null;return {type:'couple-chat',id};}return null;

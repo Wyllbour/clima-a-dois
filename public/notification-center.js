@@ -61,6 +61,7 @@ let openNotificationCenter,navigateNotificationTarget;
   if(!ready||!account)return;
   if(target.type==='private-chat'){view('chat');await openPrivateChat(target.id);return;}
   if(target.type==='couple-chat'){view('chat');await refreshShared();if(account?.couple?.id!==target.id)throw Error('Esse conteúdo não está mais disponível');openPartnerChat();return;}
+  if(target.type==='private-room'){view('game');await window.privateGames.open(target.id);return;}
   if(target.type==='room'){view('game');await loadGame();gamePanel('play');await openPlay(target.id);return;}
   if(target.type==='post'){const {post}=await request('notifications?action=post&id='+encodeURIComponent(target.id));postDialog.querySelector('.dialog-body').innerHTML=renderSocialPosts([post]);postDialog.showModal();return;}
   if(target.type==='activity'||target.type==='activities'){view('game');await loadGame();gamePanel('suite-challenges');if(target.id){const node=document.querySelector('[data-id="'+CSS.escape(target.id)+'"]');node?.scrollIntoView({block:'center',behavior:'smooth'});}return;}
