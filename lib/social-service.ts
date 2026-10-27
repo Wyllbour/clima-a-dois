@@ -1,5 +1,6 @@
+import {universePhaseA,type UniverseEnv} from './universe-policy';
 import {unreadNotificationCount} from './notification-store';
-type Env={DB?:D1Database};
+type Env={DB?:D1Database} & UniverseEnv;
 type User={id:string;email:string;user_metadata?:{name?:string}};
 export class SocialError extends Error {constructor(public status:number,message:string){super(message)}}
 function fail(message:string,status=400):never {throw new SocialError(status,message)}
@@ -73,12 +74,13 @@ const postAudience=`(t.user_id=? OR (s.visibility IN ('public','friends') AND (
  OR EXISTS(SELECT 1 FROM cd_friends f WHERE f.status='accepted' AND ((f.low=? AND f.high=t.user_id) OR (f.high=? AND f.low=t.user_id)))
  ))) AND NOT EXISTS(SELECT 1 FROM cd_blocks b WHERE (b.user_id=? AND b.target=t.user_id) OR (b.target=? AND b.user_id=t.user_id))
  AND NOT EXISTS(SELECT 1 FROM cd_pg_live live WHERE live.post_id=t.id AND (live.revoked_at<>0 OR EXISTS(SELECT 1 FROM cd_pg_members pm WHERE pm.room_id=live.room_id AND pm.live=0)))`;
+const universeAudience=(e:UniverseEnv)=>universePhaseA(e)?" AND t.id NOT LIKE 'private-live:%' AND t.id NOT LIKE 'activity-share:%'":'';
 const audienceArgs=(id:string)=>[id,id,id,id,id,id];
-export async function canPost(e:Env,viewer:string,id:string){const post=await one(e,`SELECT t.* FROM cd_posts t JOIN cd_social s ON s.user_id=t.user_id WHERE t.id=? AND ${postAudience}`,id,...audienceArgs(viewer));if(!post)return null;const p=await profile(e,viewer,post.user_id);return p&&!p.limited?{...post,author:p}:null;}
+export async function canPost(e:Env,viewer:string,id:string){const post=await one(e,`SELECT t.* FROM cd_posts t JOIN cd_social s ON s.user_id=t.user_id WHERE t.id=? AND ${postAudience}${universeAudience(e)}`,id,...audienceArgs(viewer));if(!post)return null;const p=await profile(e,viewer,post.user_id);return p&&!p.limited?{...post,author:p}:null;}
 function postCursor(value:string){try{if(value.length>1000)throw Error();const c=JSON.parse(atob(value));if(!Array.isArray(c)||c.length!==2||!Number.isSafeInteger(c[0])||c[0]<0||typeof c[1]!=='string'||!c[1]||c[1].length>200)throw Error();return c as [number,string];}catch{fail('Página inválida. Atualize o Feed.');}}
 async function feed(e:Env,u:string,offset:number,author?:string,cursor?:string|null){
  const after=cursor?postCursor(cursor):null;
- const candidates=await rows(e,`SELECT t.id,t.created_at FROM cd_posts t JOIN cd_social s ON s.user_id=t.user_id WHERE (?='' OR t.user_id=?) AND ${postAudience}${after?' AND (t.created_at<? OR (t.created_at=? AND t.id<?))':''} ORDER BY t.created_at DESC,t.id DESC LIMIT 21 OFFSET ?`,author||'',author||'',...audienceArgs(u),...(after?[after[0],after[0],after[1]]:[]),after?0:offset);
+ const candidates=await rows(e,`SELECT t.id,t.created_at FROM cd_posts t JOIN cd_social s ON s.user_id=t.user_id WHERE (?='' OR t.user_id=?) AND ${postAudience}${universeAudience(e)}${after?' AND (t.created_at<? OR (t.created_at=? AND t.id<?))':''} ORDER BY t.created_at DESC,t.id DESC LIMIT 21 OFFSET ?`,author||'',author||'',...audienceArgs(u),...(after?[after[0],after[0],after[1]]:[]),after?0:offset);
  const result=[];for(const c of candidates.slice(0,20)){const post=await canPost(e,u,c.id);if(!post)continue;post.likes=(await one(e,'SELECT COUNT(*) AS n FROM cd_likes l WHERE post_id=? AND NOT EXISTS(SELECT 1 FROM cd_blocks b WHERE (b.user_id=? AND b.target=l.user_id) OR (b.target=? AND b.user_id=l.user_id))',c.id,u,u)).n;post.liked=!!await one(e,'SELECT 1 FROM cd_likes WHERE post_id=? AND user_id=?',c.id,u);post.comments=[];for(const comment of await rows(e,'SELECT * FROM cd_comments WHERE post_id=? ORDER BY created_at DESC LIMIT 30',c.id)){const p=await profile(e,u,comment.user_id);if(p&&!p.limited)post.comments.push({...comment,author:p});}result.push(post);}
  const last=candidates[19];return {items:result,more:candidates.length>20,nextCursor:candidates.length>20?btoa(JSON.stringify([last.created_at,last.id])):null};
 }

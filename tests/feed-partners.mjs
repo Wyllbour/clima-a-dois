@@ -8,7 +8,7 @@ const DB={prepare(sql){return {bind(...args){return {all:async()=>({results:db.p
 const users=Object.fromEntries(['a','b','c','d'].map(id=>[id,{id,email:id+'@test.example',email_confirmed_at:'now',user_metadata:{name:'Teste '+id}}]));
 globalThis.fetch=async(_url,init)=>{const u=users[init.headers.Authorization?.slice(7)];return new Response(JSON.stringify(u||{}),{status:u?200:401});};
 const {handleApp}=await import(moduleUrl('couple-service'));
-const env={DB,SUPABASE_URL:'https://auth.test',SUPABASE_PUBLISHABLE_KEY:'public'};
+const env={universo_phase_a:'false',DB,SUPABASE_URL:'https://auth.test',SUPABASE_PUBLISHABLE_KEY:'public'};
 async function call(route,who='a',body){const r=await handleApp(new Request('https://app.test/api/'+route,{method:body?'POST':'GET',headers:{Origin:'https://app.test','Content-Type':'application/json',Cookie:'__Host-clima-access='+who},body:body?JSON.stringify(body):undefined}),env,route.split('?')[0]);return {status:r.status,data:await r.json()};}
 async function ok(...args){const r=await call(...args);assert.equal(r.status,200,JSON.stringify(r.data));return r.data;}
 for(const id of Object.keys(users)){db.prepare('INSERT INTO cd_profiles VALUES(?,?)').run(id,'Teste '+id);await ok('account',id);await ok('game',id,{action:'preferences',adult:true});}

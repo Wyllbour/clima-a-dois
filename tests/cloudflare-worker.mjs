@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
 import { moduleUrl } from './module-loader.mjs';
-const source = readFileSync('cloudflare/worker.ts','utf8').replace("export {PrivateGameRoom} from './private-game-room';",'').replace("'../lib/couple-service'", JSON.stringify(moduleUrl('couple-service'))).replace("'../lib/push-service'", JSON.stringify(moduleUrl('push-service')));
+const source = readFileSync('cloudflare/worker.ts','utf8').replace("export {PrivateGameRoom} from './private-game-room';",'').replace("'../lib/couple-service'", JSON.stringify(moduleUrl('couple-service'))).replace("'../lib/push-service'", JSON.stringify(moduleUrl('push-service'))).replace("'../lib/universe-policy'",JSON.stringify(moduleUrl('universe-policy')));
 const js = ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText;
 const {default: worker} = await import('data:text/javascript;base64,'+Buffer.from(js).toString('base64'));
 const seen=[];
@@ -27,4 +27,16 @@ const configured={SUPABASE_URL:'https://auth.example.test',SUPABASE_PUBLISHABLE_
 assert.equal((await call('/healthz','GET',configured)).status,200);
 assert.equal((await call('/healthz','GET',{...configured,DB:{prepare(){throw new Error('sql hidden')}}})).status,503);
 assert.equal((await call('/cadastro','POST')).status,405);
+for(const route of ['/universo','/universo/','/universo/privada-18','/diversao','/calendario','/chat','/cantinho']){
+ const r=await call(route);assert.equal(r.status,200,route);assert.equal(seen.at(-1).pathname,'/index.html');assert.equal(r.headers.get('Cache-Control'),'no-store');
+}
+for(const route of ['/privado','/privado/','/+18','/nos','/jogos']){
+ const r=await call(route+'?sala=fixture-room');assert.equal(r.status,308);assert.equal(r.headers.get('Location'),'https://staging.example.test/universo/privada-18?sala=fixture-room');
+}
+for(const route of ['/api/universo/privada-18','/api/universo/privada-18/profiles','/intimacy.js?v=3','/%69ntimacy.js','/adult.js','/private-games/hub.js','/truth-game.js']){
+ const count=seen.length,r=await call(route);assert.equal(r.status,403,route);assert.equal(r.headers.get('Cache-Control'),'no-store');assert.equal(seen.length,count,'Closed resources never reach assets');
+}
+assert.equal((await call('/api/universo/privada-18/profiles','POST')).status,403);
+assert.equal((await call('/api/universo/privada-18/profiles','GET',{universo_privada_18_enabled:'true'})).status,403);
+assert.equal((await call('/api/universo','GET',{DB:{}})).status,401);
 console.log('PASS: standalone Worker routes, invitation URL, methods, missing configuration, authenticated APIs, assets and health checks');

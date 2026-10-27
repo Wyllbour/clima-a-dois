@@ -23,7 +23,7 @@ for (const id of ['a', 'b', 'c', 'd', 'e', 'f', 'g']) {
     db.prepare('INSERT INTO cd_game_preferences VALUES(?,?,1)').run(id, Date.now());
 }
 globalThis.fetch = async (url, init) => new Response(JSON.stringify(people[init.headers.Authorization?.split(' ')[1]] || {}));
-const { handleApp } = await import(moduleUrl('couple-service')), env = { DB, SUPABASE_URL: 'https://auth.example.test', SUPABASE_PUBLISHABLE_KEY: 'test' };
+const { handleApp } = await import(moduleUrl('couple-service')), env={universo_phase_a:'false',DB, SUPABASE_URL: 'https://auth.example.test', SUPABASE_PUBLISHABLE_KEY: 'test' };
 async function call(route, who = 'a', body) { const name = route.split('?')[0], res = await handleApp(new Request('https://app.test/api/' + route, { method: body ? 'POST' : 'GET', headers: { Origin: 'https://app.test', 'Content-Type': 'application/json', Cookie: '__Host-clima-access=' + who }, body: body ? JSON.stringify(body) : undefined }), env, name); return { ...await res.json(), status: res.status }; }
 async function ok(route, who = 'a', body) { const r = await call(route, who, body); assert.equal(r.status, 200, JSON.stringify(r)); return r; }
 const post = (who, body) => ok('community', who, body), bad = async (who, body, status = 403) => assert.equal((await call('community', who, body)).status, status);

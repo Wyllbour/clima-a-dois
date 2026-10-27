@@ -1,8 +1,9 @@
+import {universePhaseA,privateAreaStatus,type UniverseEnv} from './universe-policy';
 import { SocialError, stmt, rows, one, blocked, relation, activePair, coupleRequests, profile } from './social-service';
 import {truthConfig,mutateTruth} from './truth-game';
 type Env = {
     DB?: D1Database; PRIVATE_ROOMS?:unknown;
-};
+} & UniverseEnv;
 type User = {
     id: string;
 };
@@ -231,6 +232,7 @@ export async function privateChat(e: Env, id: string, u: string) { const c = awa
     fail('A amizade entre casais foi encerrada.', 403); return c; }
 export async function communityRoute(req: Request, e: Env, u: User) {
     const url = new URL(req.url), action = url.searchParams.get('action') || 'home';
+    if(universePhaseA(e) && req.method==='GET' && ['home','play-room','catalog','moderation'].includes(action))fail(privateAreaStatus.message,403);
     if (req.method === 'GET') {
         if (action === 'play-room') {
             await adult(e, u.id);
@@ -298,6 +300,7 @@ export async function communityRoute(req: Request, e: Env, u: User) {
     if (req.headers.get('origin') !== url.origin)
         fail('Reabra o aplicativo.', 403);
     const b = await bodyJson(req);
+    if(universePhaseA(e) && (b.action.startsWith('play-') || b.action.startsWith('truth-') || ['suggest','moderate','catalog-seen'].includes(b.action)))fail(privateAreaStatus.message,403);
     const rate = await one(e, 'INSERT INTO cd_rate_limits(key,hits,expires_at) VALUES(?,1,?) ON CONFLICT(key) DO UPDATE SET hits=hits+1 RETURNING hits', 'community:' + u.id + ':' + Math.floor(Date.now() / 60000), Date.now() + 120000);
     if (rate.hits > 120)
         fail('Aguarde um minuto.', 429);

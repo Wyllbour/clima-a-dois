@@ -10,7 +10,7 @@ const providerCalls=[];
 globalThis.fetch=async(url,init)=>{providerCalls.push({url,init});const token=init.headers.Authorization?.split(' ')[1];if(url.endsWith('/user'))return new Response(JSON.stringify(people[token]||{}),{status:people[token]?200:401});if(url.includes('grant_type=password'))return new Response(JSON.stringify({access_token:'a',refresh_token:'refreshA',expires_in:3600}));if(url.includes('grant_type=refresh_token'))return new Response(JSON.stringify({access_token:'a',refresh_token:'refreshB',expires_in:3600}));return new Response('{}');};
 const {moduleUrl}=await import('./module-loader.mjs');
 const {handleApp}=await import(moduleUrl('couple-service'));
-const env={DB,SUPABASE_URL:'https://auth.example.test',SUPABASE_PUBLISHABLE_KEY:'publishable'};
+const env={universo_phase_a:'false',DB,SUPABASE_URL:'https://auth.example.test',SUPABASE_PUBLISHABLE_KEY:'publishable'};
 async function call(route='entries',method='GET',body,who='a',extra={}){const headers={'Content-Type':'application/json',Origin:'https://example.test',Cookie:who?'__Host-clima-access='+who+'; __Host-clima-refresh=refreshA':'',...extra};return handleApp(new Request('https://example.test/api/'+route,{method,headers,body:body?JSON.stringify(body):undefined}),env,route);}
 async function json(...args){const r=await call(...args);assert.equal(r.status,200,JSON.stringify(await r.clone().json()));return r.json();}
 for(const p of Object.values(people))db.prepare('INSERT INTO cd_profiles(user_id,name) VALUES(?,?)').run(p.id,p.user_metadata?.name||'Pessoa');
