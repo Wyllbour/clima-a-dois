@@ -1,5 +1,7 @@
 # Bichinho Virtual — primeira versão
 
+Registro da versão inicial já publicada. A expansão aprovada para desenvolvimento está em [BICHINHO-VIRTUAL-V2.md](BICHINHO-VIRTUAL-V2.md) e permanece em revisão, sem autorização de publicação.
+
 ## Produto
 
 Em **Diversão → Bichinho virtual**, cada conta escolhe **gatinho ou cachorrinho** e um nome de até 24 caracteres. A escolha entre os dois foi solicitada pelo usuário. O bichinho é pessoal: não exige casal e não compartilha propriedade com parceiro, amigos ou futuros vínculos. A espécie permanece após adoção; nome e decoração são editáveis.

@@ -37,6 +37,7 @@ let feed=command('feed');saved=await call('solo',feed);assert.equal(saved.status
 assert.equal((await call('solo',command('clean',1))).status,409,'Stale version cannot overwrite another screen');
 const overlap=await Promise.all([call('solo',command('clean',2)),call('solo',command('play',2))]);assert.deepEqual(overlap.map(r=>r.status).sort(),[200,409]);
 const duplicate=command('sleep',(await call()).data.version),same=await Promise.all([call('solo',duplicate),call('solo',duplicate)]);assert.equal(same[0].status,200);assert.deepEqual(same[0],same[1]);
+for(const [action,extra] of [['daily-bonus',{}],['purchase',{itemId:'bow'}],['purchase',{itemId:'clouds'}]]){const current=(await call()).data;assert.equal((await call('solo',command(action,current.version,extra))).status,200);}
 let current=(await call()).data;const customize=command('customize',current.version,{name:'Nuvem & Sol',theme:'clouds',accessory:'bow'});assert.equal((await call('solo',customize)).data.pet.accessory,'bow');assert.equal((await call('solo')).data.pet.name,'Nuvem & Sol');
 assert.equal((await call('solo',command('customize',current.version+1,{name:'Nuvem',theme:'paid',accessory:'crown'}))).status,400);
 assert.equal(sql.prepare('SELECT COUNT(*) n FROM cd_xp').get().n,0);assert.equal(sql.prepare('SELECT COUNT(*) n FROM cd_posts').get().n,0,'Pet care never posts or rewards global XP automatically');
