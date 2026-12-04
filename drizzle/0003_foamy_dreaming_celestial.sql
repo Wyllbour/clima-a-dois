@@ -1,0 +1,1 @@
+ALTER TABLE `cd_entries` ADD `revision` text DEFAULT '' NOT NULL;
